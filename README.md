@@ -245,8 +245,9 @@ A new `VERSION` is a new image tag, so it is pulled automatically; in local-buil
 
 **Publishing your own release** (maintainers/forks): bump `VERSION`, commit, then
 `git tag v$(cat VERSION) && git push --tags`. The workflow builds and pushes the images to
-`ghcr.io/<owner>/<repo>`. New GHCR packages are private: make the package **public** once
-(GitHub → Packages → doormat → Package settings) so hosts can pull without `docker login`.
+`ghcr.io/<owner>/<repo>`. In a public repo the package is linked to it and public; if hosts get
+"denied" on pull, make the package **public** once (GitHub → Packages → doormat → Package
+settings) so they can pull without `docker login`.
 
 **Uninstall:** `docker compose -p doormat down` on each host, then delete `~/doormat` there
 (and `docker image rm` the doormat image if you like).
