@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# VPS role: WireGuard hub. Pi traffic arriving on the tunnel is handed back into
+# VPS role: WireGuard hub. AP-host traffic arriving on the tunnel is handed back into
 # the tunnel (WireGuard routes it to the exit peer, which owns 0.0.0.0/0); replies
-# go to the Pi (most specific AllowedIPs). No NAT: nothing egresses from the VPS.
+# go to the AP host (most specific AllowedIPs). No NAT: nothing egresses from the VPS.
 
-# The hub only ever forwards tunnel -> tunnel. Anything else (e.g. decrypted Pi traffic
+# The hub only ever forwards tunnel -> tunnel. Anything else (e.g. decrypted AP-host traffic
 # falling through to the container's eth0) is dropped; tunnel peers can't open anything here.
 vps_apply_nft() {
   local ifc=$VPS_WG_IF

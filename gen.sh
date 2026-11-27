@@ -2,7 +2,7 @@
 # gen.sh [-c CONFIG] [DIR]
 #
 # Reads DIR/doormat.conf (or CONFIG), validates it, creates WireGuard keys once
-# in DIR/keys/, and writes one bundle per host: DIR/pi, DIR/vps, DIR/exit.
+# in DIR/keys/, and writes one bundle per host: DIR/ap, DIR/vps, DIR/exit.
 # No SSH, no deploy: copy each bundle to its host and run `docker compose up -d`.
 set -euo pipefail
 shopt -s inherit_errexit   # errors inside $(...) must stop the script too
@@ -28,7 +28,7 @@ CONF=${CONF:-$DIR/doormat.conf}
 mkdir -p "$DIR"
 if [[ ! -f $CONF ]]; then
   install -m 600 "$SRC/doormat.conf.example" "$CONF"
-  echo "Created $CONF from the example. Edit it (at least AP_PASSPHRASE and VPS_ENDPOINT), then re-run."
+  echo "Created $CONF from the example. Edit it (at least AP_MATCH, AP_PASSPHRASE and VPS_ENDPOINT), then re-run."
   exit 0
 fi
 command -v wg >/dev/null || { echo "gen.sh needs 'wg' (wireguard-tools) on this machine" >&2; exit 1; }
@@ -89,7 +89,11 @@ mode_enabled "$MODE" || err "MODE '$MODE' is not in MODES_ENABLED ('$MODES_ENABL
 ssid_bytes=$(LC_ALL=C; echo "${#AP_SSID}")
 (( ssid_bytes >= 1 && ssid_bytes <= 32 )) || err "AP_SSID must be 1-32 bytes (got $ssid_bytes)"
 [[ $AP_SSID == *[[:cntrl:]]* ]] && err "AP_SSID must not contain control characters / newlines"
-[[ $AP_MATCH =~ ^(driver|mac|name)=.+$ ]] || err "AP_MATCH must be driver=…, mac=… or name=… (got '$AP_MATCH')"
+if [[ -z $AP_MATCH ]]; then
+  err "AP_MATCH is required: the hotspot Wi-Fi card on the AP host, e.g. driver=mt7921u or mac=aa:bb:cc:dd:ee:ff (README, step 2)"
+elif [[ ! $AP_MATCH =~ ^(driver|mac|name)=.+$ ]]; then
+  err "AP_MATCH must be driver=…, mac=… or name=… (got '$AP_MATCH')"
+fi
 [[ $AP_COUNTRY =~ ^([A-Z]{2}|00)$ ]] || err "AP_COUNTRY must be 00 (world) or a 2-letter upper-case country code (got '$AP_COUNTRY')"
 [[ $AP_BAND == 2.4 || $AP_BAND == 5 ]] || err "AP_BAND must be 2.4 or 5 (got '$AP_BAND')"
 [[ $AP_BAND == 5 && $AP_COUNTRY == 00 ]] && err "AP_BAND=5 needs a real AP_COUNTRY (the world domain 00 forbids an access point on 5 GHz)"
@@ -173,8 +177,8 @@ if mode_enabled vps; then
   check_endpoint VPS_ENDPOINT
   check_int VPS_PORT 1 65535; check_int VPS_ENDPOINT_PORT 1 65535
   check_cidr VPS_SUBNET; check_ifname VPS_WG_IF
-  check_id VPS_SUBNET VPS_HOST_ID; check_id VPS_SUBNET VPS_PI_ID; check_id VPS_SUBNET VPS_EXIT_ID
-  [[ $VPS_HOST_ID != "$VPS_PI_ID" && $VPS_HOST_ID != "$VPS_EXIT_ID" && $VPS_PI_ID != "$VPS_EXIT_ID" ]] || err "VPS_*_ID values must be distinct"
+  check_id VPS_SUBNET VPS_HOST_ID; check_id VPS_SUBNET VPS_AP_ID; check_id VPS_SUBNET VPS_EXIT_ID
+  [[ $VPS_HOST_ID != "$VPS_AP_ID" && $VPS_HOST_ID != "$VPS_EXIT_ID" && $VPS_AP_ID != "$VPS_EXIT_ID" ]] || err "VPS_*_ID values must be distinct"
   NETS+=("VPS_SUBNET")
 fi
 if mode_enabled direct; then
@@ -182,8 +186,8 @@ if mode_enabled direct; then
   check_endpoint DIRECT_ENDPOINT
   check_int DIRECT_PORT 1 65535; check_int DIRECT_ENDPOINT_PORT 1 65535
   check_cidr DIRECT_SUBNET; check_ifname DIRECT_WG_IF
-  check_id DIRECT_SUBNET DIRECT_EXIT_ID; check_id DIRECT_SUBNET DIRECT_PI_ID
-  [[ $DIRECT_EXIT_ID != "$DIRECT_PI_ID" ]] || err "DIRECT_*_ID values must be distinct"
+  check_id DIRECT_SUBNET DIRECT_EXIT_ID; check_id DIRECT_SUBNET DIRECT_AP_ID
+  [[ $DIRECT_EXIT_ID != "$DIRECT_AP_ID" ]] || err "DIRECT_*_ID values must be distinct"
   NETS+=("DIRECT_SUBNET")
 fi
 if mode_enabled vps && mode_enabled direct; then
@@ -220,7 +224,7 @@ genkey() {
 }
 priv() { cat "$DIR/keys/$1.key"; }
 pub()  { cat "$DIR/keys/$1.pub"; }
-genkey pi; genkey exit
+genkey ap; genkey exit
 mode_enabled vps && genkey vps
 
 # ------------------------------------------------------------------ helpers
@@ -242,10 +246,10 @@ image_lines() {  # image_lines main|aux
 }
 
 COMMON_VARS=(LOG_LEVEL MODES_ENABLED WG_IMPL WG_MTU WG_KEEPALIVE WATCHDOG_INTERVAL HANDSHAKE_STALE)
-PI_VARS=(MODE AP_MATCH AP_SSID AP_PASSPHRASE AP_HIDDEN AP_COUNTRY AP_BAND AP_CHANNEL AP_WIDTH
+AP_VARS=(MODE AP_MATCH AP_SSID AP_PASSPHRASE AP_HIDDEN AP_COUNTRY AP_BAND AP_CHANNEL AP_WIDTH
          AP_CLIENT_ISOLATION AP_MAX_CLIENTS AP_HOSTAPD_EXTRA AP_SUBNET AP_ADDRESS DHCP_RANGE DHCP_LEASE
          CLIENT_DNS FORCE_DNS BLOCK_IPV6 KILL_SWITCH IP_CHECK_URL RT_TABLE
-         VPS_WG_IF VPS_SUBNET VPS_PI_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_PI_ID)
+         VPS_WG_IF VPS_SUBNET VPS_AP_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_AP_ID)
 VPS_VARS=(VPS_WG_IF VPS_SUBNET VPS_HOST_ID VPS_RT_TABLE VPS_PORT)
 EXIT_VARS=(VPS_WG_IF VPS_SUBNET VPS_EXIT_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_EXIT_ID DIRECT_PORT
            EXIT_BLOCK_LAN)
@@ -287,7 +291,7 @@ $(image_lines main)
     init: true
     environment:
       ROLE: $role
-    cap_add: [NET_ADMIN$([[ $role == pi ]] && echo ", NET_RAW")]
+    cap_add: [NET_ADMIN$([[ $role == ap ]] && echo ", NET_RAW")]
 EOF
   [[ $WG_IMPL == userspace ]] && printf '    devices:\n      - /dev/net/tun:/dev/net/tun\n'
   cat <<EOF
@@ -296,7 +300,7 @@ EOF
       net.ipv4.conf.all.rp_filter: "2"
       net.ipv4.conf.default.rp_filter: "2"
 EOF
-  if [[ $role == pi && $BLOCK_IPV6 == true ]]; then
+  if [[ $role == ap && $BLOCK_IPV6 == true ]]; then
     printf '      net.ipv6.conf.all.disable_ipv6: "1"\n      net.ipv6.conf.default.disable_ipv6: "1"\n'
   fi
   cat <<EOF
@@ -304,7 +308,7 @@ EOF
       - ./doormat.conf:/etc/doormat/doormat.conf:ro
       - ./wireguard:/etc/doormat/wireguard:ro
 EOF
-  [[ $role == pi ]] && echo "      - ./state:/var/lib/doormat"
+  [[ $role == ap ]] && echo "      - ./state:/var/lib/doormat"
   cat <<EOF
     cpus: $CPU_LIMIT
     mem_limit: $MEM_LIMIT
@@ -318,14 +322,14 @@ EOF
 EOF
 }
 
-# ------------------------------------------------------------------ pi bundle
-gen_pi() {
-  local b; b=$(prepare_bundle pi)
-  write_conf "$b/doormat.conf" pi "${PI_VARS[@]}"
+# ------------------------------------------------------------------ ap bundle (hotspot host)
+gen_ap() {
+  local b; b=$(prepare_bundle ap)
+  write_conf "$b/doormat.conf" ap "${AP_VARS[@]}"
   if mode_enabled vps; then
     cat >"$b/wireguard/$VPS_WG_IF.conf" <<EOF
 [Interface]
-PrivateKey = $(priv pi)
+PrivateKey = $(priv ap)
 
 [Peer]
 # VPS hub
@@ -338,7 +342,7 @@ EOF
   if mode_enabled direct; then
     cat >"$b/wireguard/$DIRECT_WG_IF.conf" <<EOF
 [Interface]
-PrivateKey = $(priv pi)
+PrivateKey = $(priv ap)
 
 [Peer]
 # exit node (direct)
@@ -350,7 +354,7 @@ EOF
   fi
   {
     compose_header
-    compose_main_service pi
+    compose_main_service ap
     echo "    networks: [doormat]"
     cat <<EOF
 
@@ -403,9 +407,9 @@ PrivateKey = $(priv vps)
 ListenPort = $VPS_PORT
 
 [Peer]
-# Pi
-PublicKey = $(pub pi)
-AllowedIPs = $(host_ip "$VPS_SUBNET" "$VPS_PI_ID")/32
+# AP host (hotspot)
+PublicKey = $(pub ap)
+AllowedIPs = $(host_ip "$VPS_SUBNET" "$VPS_AP_ID")/32
 
 [Peer]
 # exit node — owns everything else
@@ -443,9 +447,9 @@ PrivateKey = $(priv exit)
 ListenPort = $DIRECT_PORT
 
 [Peer]
-# Pi
-PublicKey = $(pub pi)
-AllowedIPs = $(host_ip "$DIRECT_SUBNET" "$DIRECT_PI_ID")/32
+# AP host (hotspot)
+PublicKey = $(pub ap)
+AllowedIPs = $(host_ip "$DIRECT_SUBNET" "$DIRECT_AP_ID")/32
 EOF
   fi
   {
@@ -458,16 +462,16 @@ EOF
 }
 
 # ------------------------------------------------------------------ run
-gen_pi
+gen_ap
 gen_exit
 if mode_enabled vps; then gen_vps; elif [[ -d $DIR/vps ]]; then warn "vps mode disabled; old bundle $DIR/vps left untouched"; fi
 
 echo "Image: $IMAGE ($([[ $BUILD_LOCAL == true ]] && echo "built locally from image/" || echo "pulled"))"
 echo "Bundles written to $DIR:"
-for r in pi vps exit; do [[ -f $DIR/$r/compose.yml ]] && echo "  $r/"; done
+for r in ap vps exit; do [[ -f $DIR/$r/compose.yml ]] && echo "  $r/"; done
 cat <<EOF
 
-Deploy (copy each bundle, then start it; VPS first, then exit, then Pi):
+Deploy (copy each bundle, then start it; VPS first, then exit, then the AP host):
   rsync -a --delete --exclude state/ $DIR/<role>/ <host>:doormat/
   ssh <host> 'cd doormat && docker compose up -d --build'
 EOF

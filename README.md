@@ -1,17 +1,18 @@
 # doormat
 
-A Raspberry Pi travel hotspot whose clients reach the internet through an **exit node** of
-your choice — no VPN app on the phone. Only hotspot traffic is tunneled; the Pi and its other
-containers keep using the local network. If the tunnel is down, hotspot clients get no
+A travel hotspot whose clients reach the internet through an **exit node** of your choice —
+no VPN app on the phone. It runs on any Linux machine with Docker and a Wi-Fi card that can be
+an access point: a Raspberry Pi, a mini PC, a laptop (the **AP host**). Only hotspot traffic is
+tunneled; the AP host and its other containers keep using the local network. If the tunnel is down, hotspot clients get no
 internet (kill switch); DNS is forced through the tunnel and IPv6 is blocked.
 
 ```
-Phone ─Wi-Fi─► Pi [doormat] ══WireGuard══► VPS hub ══► exit node ─► internet (exit node's IP)
-                            └═════════ direct mode: exit node has a public IPv4 ═════════┘
+Phone ─Wi-Fi─► AP host [doormat] ══WireGuard══► VPS hub ══► exit node ─► internet (exit node's IP)
+                                 └═════════ direct mode: exit node has a public IPv4 ═════════┘
 ```
 
 Everything runs in Docker; nothing on any host is changed outside the bundle directory (the
-one exception: the Wi-Fi regulatory country is kernel-wide on the Pi, runtime only).
+one exception: the Wi-Fi regulatory country is kernel-wide on the AP host, runtime only).
 Design, threat model and tested hardware: [DESIGN.md](DESIGN.md).
 
 ## Contents
@@ -30,8 +31,8 @@ Design, threat model and tested hardware: [DESIGN.md](DESIGN.md).
 | Machine | Runs | Purpose |
 |---|---|---|
 | **Workstation** (your laptop/PC) | `gen.sh` only | generates keys and one bundle per host |
-| **Pi** (travels with you) | roles `pi`, `phy` (+ `reset` on demand) | the hotspot, kill switch and tunnel client |
-| **VPS** (vps mode) | role `vps` | WireGuard hub between the Pi and the exit node |
+| **AP host** (travels with you: Raspberry Pi, mini PC, laptop…) | roles `ap`, `phy` (+ `reset` on demand) | the hotspot, kill switch and tunnel client |
+| **VPS** (vps mode) | role `vps` | WireGuard hub between the AP host and the exit node |
 | **Exit node** (any Linux box with Docker, e.g. at home) | role `exit` | ends the tunnel; your traffic leaves from its IP |
 
 Pick a mode:
@@ -50,17 +51,17 @@ generated `compose.yml` — you never set it yourself.
 
 | Role | Host / container | What it does |
 |---|---|---|
-| `pi` | Pi / `doormat` | The hotspot. Runs in its own network namespace: waits for the Wi-Fi card, loads the firewall (anti-spoofing, kill switch, forced DNS, IPv6 block), sets up policy routing so hotspot traffic can only go into the tunnel, brings up the WireGuard client (`dm-vps` / `dm-direct`), then starts DHCP (dnsmasq) and the access point (hostapd). A watchdog restarts the tunnel/daemons and re-resolves the endpoint. Provides the `doormat status / clients / use` CLI. |
-| `phy` | Pi / `doormat-phy` | Small helper on the host network that shares doormat's process namespace. Finds the card matching `AP_MATCH` on the host, resets it if it was left in AP mode, moves it **once** into doormat's network namespace, then idles. Restarts together with doormat. |
-| `reset` | Pi / `doormat-reset` (one-shot, `docker compose run --rm doormat-reset`) | Only for recovery: if a crash left the Wi-Fi card on the host in AP mode, puts it back to normal client mode. |
-| `vps` | VPS / `doormat` | WireGuard hub (vps mode). Receives the Pi's tunnel and hands its traffic to the exit node's tunnel, and replies back. No NAT: nothing ever leaves to the internet from the VPS. Firewall: only tunnel ↔ tunnel forwarding. |
-| `exit` | exit node / `doormat` | Ends the tunnel(s) — dials the VPS in vps mode, listens for the Pi in direct mode — and NATs the Pi's traffic out to the internet, so it appears to come from the exit node. Blocks tunnel clients from the exit node's LAN (`EXIT_BLOCK_LAN`). |
+| `ap` | AP host / `doormat` | The hotspot. Runs in its own network namespace: waits for the Wi-Fi card, loads the firewall (anti-spoofing, kill switch, forced DNS, IPv6 block), sets up policy routing so hotspot traffic can only go into the tunnel, brings up the WireGuard client (`dm-vps` / `dm-direct`), then starts DHCP (dnsmasq) and the access point (hostapd). A watchdog restarts the tunnel/daemons and re-resolves the endpoint. Provides the `doormat status / clients / use` CLI. |
+| `phy` | AP host / `doormat-phy` | Small helper on the host network that shares doormat's process namespace. Finds the card matching `AP_MATCH` on the host, resets it if it was left in AP mode, moves it **once** into doormat's network namespace, then idles. Restarts together with doormat. |
+| `reset` | AP host / `doormat-reset` (one-shot, `docker compose run --rm doormat-reset`) | Only for recovery: if a crash left the Wi-Fi card on the host in AP mode, puts it back to normal client mode. |
+| `vps` | VPS / `doormat` | WireGuard hub (vps mode). Receives the AP host's tunnel and hands its traffic to the exit node's tunnel, and replies back. No NAT: nothing ever leaves to the internet from the VPS. Firewall: only tunnel ↔ tunnel forwarding. |
+| `exit` | exit node / `doormat` | Ends the tunnel(s) — dials the VPS in vps mode, listens for the AP host in direct mode — and NATs the AP host's traffic out to the internet, so it appears to come from the exit node. Blocks tunnel clients from the exit node's LAN (`EXIT_BLOCK_LAN`). |
 
 ## Deploy step by step
 
 ### 1. Prepare the machines
 
-**All hosts (Pi, VPS, exit node):** Docker Engine with the Compose v2 plugin
+**All hosts (AP host, VPS, exit node):** Docker Engine with the Compose v2 plugin
 (`docker compose version` works) and a user that can run `docker`. Linux kernel ≥ 5.6 for
 kernel WireGuard (any current distro).
 
@@ -70,15 +71,15 @@ security group. A host firewall such as ufw needs no change — Docker-published
 **Exit node** (direct mode only): forward UDP `51820` (or your `DIRECT_PORT`) on its router to
 the exit node. In vps mode the exit node needs nothing inbound.
 
-**Pi:** a Wi-Fi card that can run an access point (the built-in Pi 4 card works; see the
-[tested cards](DESIGN.md#hotspot-card-selection)). The Pi's own internet uplink can be Ethernet
-or a second Wi-Fi card — whatever the Pi's default route is.
+**AP host:** a Wi-Fi card that can run an access point (e.g. the built-in Raspberry Pi 4 card; see the
+[tested cards](DESIGN.md#hotspot-card-selection)). The AP host's own internet uplink can be Ethernet
+or a second Wi-Fi card — whatever the AP host's default route is.
 
 **Workstation:** `bash` and `wg` (package `wireguard-tools`).
 
-### 2. Find the Pi's hotspot card
+### 2. Find the AP host's hotspot card
 
-On the Pi:
+On the AP host:
 
 ```sh
 for i in /sys/class/net/*/phy80211; do n=$(basename "$(dirname "$i")"); \
@@ -86,8 +87,8 @@ for i in /sys/class/net/*/phy80211; do n=$(basename "$(dirname "$i")"); \
 ```
 
 Use the driver (or the MAC, if two cards share a driver) for `AP_MATCH`, e.g.
-`AP_MATCH="driver=brcmfmac"` for the built-in card or `AP_MATCH="driver=mt7921u"` for a
-MediaTek USB dongle. Don't pick the card the Pi uses for its own internet.
+`AP_MATCH="driver=brcmfmac"` for a Raspberry Pi's built-in card or `AP_MATCH="driver=mt7921u"` for a
+MediaTek USB dongle. Don't pick the card the AP host uses for its own internet.
 
 ### 3. Generate the bundles (on the workstation)
 
@@ -102,11 +103,11 @@ your hotspot passphrase. Edit `~/doormat-deploy/doormat.conf`; every key is list
 default. The ones you usually set:
 
 ```sh
+AP_MATCH="driver=brcmfmac"             # required: the hotspot card from step 2
 AP_PASSPHRASE="a-long-wifi-password"   # required
 VPS_ENDPOINT="203.0.113.10"            # required in vps mode: VPS public IP or hostname
 #DIRECT_ENDPOINT="198.51.100.7"        # required if direct mode is enabled
 #MODES_ENABLED="vps"                   # or "direct", or "vps direct"
-AP_MATCH="driver=brcmfmac"             # from step 2
 AP_SSID="doormat"
 AP_COUNTRY="US"                        # regulatory domain; see "Choosing a channel" below
 AP_BAND="5"                            # 2.4 | 5
@@ -121,7 +122,7 @@ Then generate:
 ```
 
 It validates everything first (and explains any problem), creates the keys once in
-`~/doormat-deploy/keys/`, and writes the `pi/`, `vps/` and `exit/` bundles. It prints the image
+`~/doormat-deploy/keys/`, and writes the `ap/`, `vps/` and `exit/` bundles. It prints the image
 each bundle uses — by default the published `ghcr.io/rafiibrahim8/doormat:<version>`
 (`IMAGE_REPO=""` builds locally instead; `WG_IMPL=userspace` selects the `-userspace` variant).
 
@@ -131,7 +132,7 @@ phone doesn't see the hotspot, the channel is probably not allowed there — in 
 or 11. A wider channel (`AP_WIDTH=40/80`) is faster but overlaps more neighbours; 165 only
 supports 20 MHz.
 
-### 4. Copy and start each bundle — VPS first, then exit node, then Pi
+### 4. Copy and start each bundle — VPS first, then exit node, then AP host
 
 ```sh
 D=~/doormat-deploy
@@ -142,8 +143,8 @@ ssh <vps>        'cd doormat && docker compose up -d'
 rsync -a --delete --exclude state/ $D/exit/ <exit-host>:doormat/
 ssh <exit-host>  'cd doormat && docker compose up -d'
 
-rsync -a --delete --exclude state/ $D/pi/   <pi>:doormat/
-ssh <pi>         'cd doormat && docker compose up -d'
+rsync -a --delete --exclude state/ $D/ap/   <ap-host>:doormat/
+ssh <ap-host>    'cd doormat && docker compose up -d'
 ```
 
 The trailing slashes matter. Each host only receives what it needs (the VPS and exit node never
@@ -154,15 +155,15 @@ Healthy logs (`docker compose -p doormat logs -f` on each host):
 ```
 vps : hub listening on udp/51820
 exit: exit node ready (modes: vps)
-pi  : [phy] moved phy0 (wlan0) into doormat's network namespace
-pi  : [pi] hotspot card: wlan0 (driver=brcmfmac)
-pi  : [pi] tunnel dm-vps up (10.66.2.2/24)
-pi  : wlan0: AP-ENABLED
+ap  : [phy] moved phy0 (wlan0) into doormat's network namespace
+ap  : [ap] hotspot card: wlan0 (driver=brcmfmac)
+ap  : [ap] tunnel dm-vps up (10.66.2.2/24)
+ap  : wlan0: AP-ENABLED
 ```
 
 ### 5. Verify
 
-On the Pi:
+On the AP host:
 
 ```sh
 docker exec doormat doormat status
@@ -175,11 +176,11 @@ to the hotspot:
 - a DNS leak test shows only your `CLIENT_DNS` provider (default Cloudflare `1.1.1.1`);
 - an IPv6 test shows no IPv6;
 - stop the exit node (`docker compose -p doormat down` there) → the phone loses internet while
-  the Pi keeps working. Start it again.
+  the AP host keeps working. Start it again.
 
 ## Everyday use
 
-On the Pi:
+On the AP host:
 
 ```sh
 cd ~/doormat && docker compose up -d          # hotspot on
@@ -200,7 +201,7 @@ until `docker compose up -d`. Real crashes restart automatically.
 
 **Change a setting:** edit `~/doormat-deploy/doormat.conf`, run `./gen.sh ~/doormat-deploy`,
 rsync the changed bundle(s) as in step 4 and run `docker compose up -d` there. Hotspot settings
-(`AP_*`, `CLIENT_DNS`, …) only change the Pi bundle; tunnel settings (ports, subnets, MTU,
+(`AP_*`, `CLIENT_DNS`, …) only change the AP host bundle; tunnel settings (ports, subnets, MTU,
 modes) change all of them.
 
 **Backups:** keep a copy of `~/doormat-deploy/keys/` somewhere safe — if the keys are lost,
@@ -220,7 +221,7 @@ cd doormat && docker compose pull && docker compose up -d
 
 ## Limitations
 
-- **No captive-portal support.** The Pi's uplink must already have working internet; hotel
+- **No captive-portal support.** The AP host's uplink must already have working internet; hotel
   networks with a login page won't work. Any path around the tunnel would weaken the kill switch.
 - In vps mode the VPS can see the same traffic metadata as the exit node (it re-encrypts
   between the two). Use a VPS you trust, or direct mode.
@@ -250,10 +251,10 @@ doormat.conf.example   every setting with its default
 VERSION                release version; push tag vX.Y.Z to publish images
 image/                 Dockerfile + scripts (built into the published image)
   bin/doormat            in-container CLI (status, clients, use, health)
-  bin/doormat-entrypoint role dispatcher (pi | phy | reset | vps | exit)
+  bin/doormat-entrypoint role dispatcher (ap | phy | reset | vps | exit)
   lib/defaults.sh        all defaults (shared by gen.sh and the containers)
   lib/common.sh          logging, IPv4 math, Wi-Fi channel math, WireGuard helpers
-  lib/pi.sh              hotspot, firewall/kill switch, policy routing, status
+  lib/ap.sh              hotspot, firewall/kill switch, policy routing, status
   lib/phy.sh             moves the hotspot card into doormat's netns / reset
   lib/vps.sh             WireGuard hub
   lib/exit.sh            exit node + NAT

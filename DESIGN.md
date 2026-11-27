@@ -2,20 +2,21 @@
 
 ## Goal
 
-A Raspberry Pi you carry while travelling broadcasts a Wi-Fi hotspot. Anything that joins it
+A small Linux machine you carry while travelling — a Raspberry Pi, a mini PC, a laptop (the
+**AP host**) — broadcasts a Wi-Fi hotspot. Anything that joins it
 (typically a phone) reaches the internet through an **exit node** of your choice, never
-through the local network the Pi is plugged into. The phone runs **no VPN** — useful when an
+through the local network the AP host is plugged into. The phone runs **no VPN** — useful when an
 app refuses to work over a VPN — it only sees an ordinary Wi-Fi network.
 
-- Only hotspot traffic is tunneled. The Pi itself and any other containers on it keep using
+- Only hotspot traffic is tunneled. The AP host itself and any other containers on it keep using
   the local uplink.
-- **Isolation:** on the Pi, doormat behaves as if it isn't there — no changes to host routing,
+- **Isolation:** on the AP host, doormat behaves as if it isn't there — no changes to host routing,
   host firewall, `DOCKER-USER`, host sysctls or host interface names, and no effect on other
   containers. Everything runs in Docker.
 - **Fail closed:** if the tunnel is down, hotspot clients have no internet. DNS is forced
   through the tunnel; IPv6 is blocked.
 - Captive portals (hotel login pages) are **not supported**: any path around the tunnel would
-  weaken the kill switch. The Pi's uplink must already have working internet.
+  weaken the kill switch. The AP host's uplink must already have working internet.
 
 ## Topology
 
@@ -26,17 +27,17 @@ Phone ─Wi-Fi─► [doormat] ╡ dm-vps ══► VPS hub ══► exit node 
                   │      ┌────────────────── direct mode ─────────────────┐
                   │      │ dm-direct ══► exit node (public IPv4) ─► internet
                   │      └────────────────────────────────────────────────┘
-                  └─ container eth0 → Docker NAT → Pi's uplink (Ethernet, Wi-Fi, …)
+                  └─ container eth0 → Docker NAT → AP host's uplink (Ethernet, Wi-Fi, …)
 ```
 
-| Mode | Pi dials | Exit node needs | Use when |
+| Mode | AP host dials | Exit node needs | Use when |
 |---|---|---|---|
 | `vps` | VPS hub | nothing inbound (dials out to the VPS) | the exit node is behind CGNAT / no port-forward |
 | `direct` | exit node | public IPv4 + UDP port-forward | the exit node has a public IP |
 
 On/off is `docker compose up -d` / `down`; the active mode persists in `state/`.
 
-## Pi
+## AP host
 
 ### Isolation model
 
@@ -45,7 +46,7 @@ The hotspot Wi-Fi card is **moved into that namespace**: it disappears from the 
 doormat runs and returns automatically when the container goes away.
 
 ```
-Pi host: uplink, other containers ── unchanged
+AP host host: uplink, other containers ── unchanged
  ├─ doormat       own netns, bridge network, caps NET_ADMIN + NET_RAW
  │   ├─ <hotspot card>   hostapd + dnsmasq (DHCP only)
  │   ├─ routing, kill switch, DNS force, NAT   (all inside this netns)
@@ -114,7 +115,7 @@ runtime. Cards tested:
     `src=X` and make the container *reply* to X through the uplink.
   - **forward, policy drop:** only hotspot → active tunnel, and tunnel → hotspot for
     established/related flows. Everything else — tunnel → uplink (a tunnel peer pivoting to the
-    Pi host/LAN), uplink → tunnel, extra interfaces — is dropped. This is the kill switch.
+    AP host host/LAN), uplink → tunnel, extra interfaces — is dropped. This is the kill switch.
   - **output:** the only thing the container may send out of the uplink is UDP from its own
     address (WireGuard). Echo replies, ICMP errors generated while forwarding, TCP resets, etc.
     never leave via the uplink.
@@ -140,23 +141,23 @@ runtime. Cards tested:
 |---|---|
 | Docker | one bridge network + veth, two containers — like any compose project |
 | Hotspot card | absent from the host while doormat runs; returns on stop |
-| Wi-Fi regulatory domain | **kernel-wide**, not per-namespace: doormat sets `AP_COUNTRY` for the whole Pi (runtime only; a reboot resets it). The only global side effect. |
+| Wi-Fi regulatory domain | **kernel-wide**, not per-namespace: doormat sets `AP_COUNTRY` for the whole AP host (runtime only; a reboot resets it). The only global side effect. |
 | WireGuard kernel module | loaded on first use (shared kernel) |
 | Routing, `ip rule`, nftables/iptables, `DOCKER-USER`, sysctls, interface names, files outside the bundle | **unchanged** |
 | Removal | `docker compose down` → namespace destroyed, card back on the host |
 
-doormat is uplink-agnostic: it egresses through Docker, so whatever the Pi's default route is
+doormat is uplink-agnostic: it egresses through Docker, so whatever the AP host's default route is
 gets used.
 
 ## VPS
 
 One container, Docker bridge network, published UDP `VPS_PORT`, cap `NET_ADMIN`, namespaced
 sysctls `ip_forward=1`, `rp_filter=2`.
-- WireGuard hub without routes of its own. Peers: Pi (`/32`), exit node (`0.0.0.0/0`).
+- WireGuard hub without routes of its own. Peers: AP host (`/32`), exit node (`0.0.0.0/0`).
 - Inside the container only: `iif dm-vps → table VPS_RT_TABLE → default dev dm-vps` (plus a
-  blackhole fallback, set up *before* the tunnel), so Pi traffic is handed to the exit peer and
-  replies go back to the Pi (WireGuard picks the most specific `AllowedIPs`). The VPS forwards
-  only the Pi's tunnel address to the Pi, so the exit node cannot reach anything else through it.
+  blackhole fallback, set up *before* the tunnel), so AP host traffic is handed to the exit peer and
+  replies go back to the AP host (WireGuard picks the most specific `AllowedIPs`). The VPS forwards
+  only the AP host's tunnel address to the AP host, so the exit node cannot reach anything else through it.
 - Firewall: forward policy drop except tunnel → tunnel; tunnel peers can't open connections to
   the container.
 - **No NAT**: nothing ever egresses from the VPS IP. The host is untouched; open the UDP port in
@@ -173,17 +174,17 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
   CGNAT, benchmarking or multicast ranges — i.e. the exit host's LAN.
 - Trust: the exit node's network sees your traffic metadata and anything not TLS-encrypted,
   and your traffic leaves under its IP. **In vps mode the VPS sees the same**: it decrypts the
-  Pi's packets and re-encrypts them to the exit (DNS queries to `CLIENT_DNS`, TLS SNI, IPs).
+  AP host's packets and re-encrypts them to the exit (DNS queries to `CLIENT_DNS`, TLS SNI, IPs).
   Use a VPS you trust, or direct mode.
 
 ## Addressing (all configurable)
 
 | Network | Default | Members |
 |---|---|---|
-| Hotspot | `10.77.0.0/24` | Pi `.1`, DHCP `.50–.150` |
-| vps tunnel | `10.66.2.0/24` | VPS `.1`, Pi `.2`, exit `.3` |
-| direct tunnel | `10.66.1.0/24` | exit `.1`, Pi `.2` |
-| doormat Docker network (Pi) | Docker picks, or `DOCKER_SUBNET` | |
+| Hotspot | `10.77.0.0/24` | AP host `.1`, DHCP `.50–.150` |
+| vps tunnel | `10.66.2.0/24` | VPS `.1`, AP host `.2`, exit `.3` |
+| direct tunnel | `10.66.1.0/24` | exit `.1`, AP host `.2` |
+| doormat Docker network (AP host) | Docker picks, or `DOCKER_SUBNET` | |
 
 `WG_MTU` 1380 by default: fits a 1500-byte path with headroom for PPPoE, IPv6 underlays and
 the smaller MTUs common on hotel/mobile links. MSS is clamped to match.
@@ -192,7 +193,8 @@ the smaller MTUs common on hotel/mobile links. MSS is clamped to match.
 
 A single `doormat.conf` (shell `KEY=value`) is read by `gen.sh`; `image/lib/defaults.sh` holds
 every default and is shared by `gen.sh` and the containers. `doormat.conf.example` lists every
-key. Required: `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOINT` (direct mode).
+key. Required: `AP_MATCH` (the hotspot card; no default, since the AP host can be any
+hardware), `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOINT` (direct mode).
 
 `gen.sh` validates before writing anything:
 - required keys per enabled mode; booleans; integer ranges (no leading zeros — bash would read
@@ -208,7 +210,7 @@ key. Required: `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOIN
 
 ## Tooling and packaging
 
-- **One image**, Alpine 3.20, role chosen by `ROLE=pi|phy|reset|vps|exit`. Packages: hostapd,
+- **One image**, Alpine 3.20, role chosen by `ROLE=ap|phy|reset|vps|exit`. Packages: hostapd,
   dnsmasq, wireguard-tools (wg), iproute2, nftables, iw, bash, curl. Build target `base`;
   `userspace` adds wireguard-go compiled from source (Alpine no longer packages it).
 - **Published images** (`.github/workflows/docker-publish.yml`): pushing a tag that matches
@@ -219,7 +221,7 @@ key. Required: `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOIN
   the variant follows `WG_IMPL`. `IMAGE_REPO=""` builds locally from `image/` instead (the
   bundle then includes `image/`).
 - **`gen.sh [-c CONFIG] [DIR]`** (default `DIR` = current directory): validates, creates
-  WireGuard keys once in `DIR/keys/` (never rotated on re-run) and writes `DIR/{pi,vps,exit}/`,
+  WireGuard keys once in `DIR/keys/` (never rotated on re-run) and writes `DIR/{ap,vps,exit}/`,
   each with `compose.yml`, that host's config subset, its WireGuard config and the image
   source. Each host only gets what it needs (the VPS and exit never see the hotspot
   passphrase). No SSH, no deploy step. Run it in a private directory outside the repo.
@@ -231,13 +233,13 @@ key. Required: `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOIN
     doormat.conf      # this host's config subset
     wireguard/        # this host's tunnel config + keys, mounted read-only
     image/            # Dockerfile + scripts, built locally
-    state/            # current mode (Pi), mounted into the container
+    state/            # current mode (AP host), mounted into the container
   ```
 - **On/off persists via Docker:** `restart: unless-stopped` brings containers back after a
   reboot or crash. `docker stop`/`docker kill` count as manual stops and are not restarted —
   use `docker compose up -d`.
 
-## Operations (Pi)
+## Operations (AP host)
 
 ```
 docker compose up -d                          # on (in the bundle dir)
@@ -251,7 +253,7 @@ docker compose run --rm doormat-reset         # only after a crash that never re
 
 ## Test plan
 
-Isolation (on the Pi):
+Isolation (on the AP host):
 1. Snapshot `ip rule`, `ip route show table all`, `nft -s list ruleset`, `iptables -S`,
    sysctls and links before deploying; compare while running and after `down`. Expected: only
    Docker's rules for the new bridge network, and the hotspot card absent while running.
@@ -261,17 +263,17 @@ Isolation (on the Pi):
    the helper moves the card in again, hotspot back within seconds.
 5. Reboot → returns to the last state.
 
-End-to-end (phone on the hotspot, Pi on a network other than the exit's):
+End-to-end (phone on the hotspot, AP host on a network other than the exit's):
 6. Exit IP = the exit node's public IP; DNS only via `CLIENT_DNS`; no IPv6.
-7. Capture on the Pi's uplink while browsing: no DNS or other client traffic, only WireGuard UDP.
-8. Stop the exit/tunnel → the phone loses internet; the Pi and its other containers don't.
+7. Capture on the AP host's uplink while browsing: no DNS or other client traffic, only WireGuard UDP.
+8. Stop the exit/tunnel → the phone loses internet; the AP host and its other containers don't.
 
 Simulation (no Wi-Fi hardware needed): VPS and exit containers from generated bundles, plus a
-container running the real `pi.sh` firewall/routing with a Docker network standing in for the
+container running the real `ap.sh` firewall/routing with a Docker network standing in for the
 hotspot and a "phone" container. Checks: both modes carry traffic and the target only sees the
 exit's address; forced DNS; with the tunnel removed the phone is blocked even though the target
-is reachable from the Pi's uplink; watchdog recovery; mode switch; a tunnel peer trying to reach
-the Pi's LAN through the tunnel is dropped.
+is reachable from the AP host's uplink; watchdog recovery; mode switch; a tunnel peer trying to reach
+the AP host's LAN through the tunnel is dropped.
 
 ## Decisions
 

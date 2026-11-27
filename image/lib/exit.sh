@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Exit role: terminates the tunnel(s) and NATs Pi traffic out to the internet.
+# Exit role: terminates the tunnel(s) and NATs AP-host traffic out to the internet.
 #   vps mode    -> WireGuard client to the VPS hub (dials out, keepalive)
-#   direct mode -> WireGuard server, the Pi dials in
+#   direct mode -> WireGuard server, the AP host dials in
 
 exit_ifaces() {
   local l=()

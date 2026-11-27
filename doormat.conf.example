@@ -2,6 +2,8 @@
 # Commented lines show the default. Uncomment to override.
 
 # =============================================================== required
+AP_MATCH=""                             # hotspot Wi-Fi card: driver=… | mac=… | name=…
+                                        # find it on the AP host - see README, step 2
 AP_PASSPHRASE="change-me-please"        # hotspot WPA2 passphrase, 8-63 chars
 VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 #VPS_PORT=51820                         # UDP port on the VPS (listen + published + dialled)
@@ -9,14 +11,12 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 
 # =============================================================== modes
 #MODES_ENABLED="vps"                    # "vps", "direct" or "vps direct"
-#MODE="vps"                             # tunnel the Pi starts with
+#MODE="vps"                             # tunnel the AP host starts with
 #DIRECT_ENDPOINT=""                     # exit node public IP/name (required if direct enabled)
 #DIRECT_PORT=51820                      # UDP port on the exit node (listen + published)
-#DIRECT_ENDPOINT_PORT=51820             # router's forwarded port the Pi dials (if different)
+#DIRECT_ENDPOINT_PORT=51820             # router's forwarded port the AP host dials (if different)
 
-# =============================================================== hotspot (Pi)
-#AP_MATCH="driver=brcmfmac"             # which card: driver=… | mac=… | name=…
-                                        # e.g. a USB dongle: AP_MATCH="driver=mt7921u"
+# =============================================================== hotspot (AP host)
 #AP_SSID="doormat"
 #AP_HIDDEN=false
 #AP_COUNTRY="US"                        # kernel-wide; 00 = world (2.4 GHz only). Some cards won't
@@ -48,7 +48,7 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 #VPS_WG_IF="dm-vps"
 #VPS_SUBNET="10.66.2.0/24"
 #VPS_HOST_ID=1
-#VPS_PI_ID=2
+#VPS_AP_ID=2
 #VPS_EXIT_ID=3
 #VPS_RT_TABLE=200
 
@@ -56,19 +56,19 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 #DIRECT_WG_IF="dm-direct"
 #DIRECT_SUBNET="10.66.1.0/24"
 #DIRECT_EXIT_ID=1
-#DIRECT_PI_ID=2
+#DIRECT_AP_ID=2
 
 # =============================================================== exit node
 #EXIT_BLOCK_LAN=true                    # tunnel clients can't reach the exit's private networks
 
 # =============================================================== routing / docker
-#RT_TABLE=100                           # Pi container netns
+#RT_TABLE=100                           # AP container netns
 #COMPOSE_PROJECT="doormat"
 #IMAGE_REPO="ghcr.io/rafiibrahim8/doormat"   # published image; IMAGE_REPO="" builds locally instead
 #IMAGE_VERSION=""                       # tag to pull; empty = this repo's VERSION (recommended)
-#DOCKER_SUBNET=""                       # Pi's doormat network; empty = Docker picks
+#DOCKER_SUBNET=""                       # AP host's doormat network; empty = Docker picks
 #AVOID_SUBNETS="172.16.0.0/12"          # hotspot/tunnel subnets must not overlap these (add other
-                                        # VPNs on the Pi, e.g. "10.8.0.0/24 172.16.0.0/12"); "" = off
+                                        # VPNs on the AP host, e.g. "10.8.0.0/24 172.16.0.0/12"); "" = off
 #CPU_LIMIT=0.5
 #MEM_LIMIT="128m"
 

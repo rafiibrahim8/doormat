@@ -14,7 +14,7 @@ ROLE=$role
 
 usage() {
   case $ROLE in
-    pi) cat <<EOF
+    ap) cat <<EOF
 usage: doormat <command>
   status            mode, tunnel, exit IP, hotspot, kill-switch counter
   clients           devices connected to the hotspot
@@ -33,13 +33,13 @@ EOF
 
 cmd=${1:-status}; shift || true
 case $ROLE in
-  pi)
-    . "$DOORMAT_LIB/pi.sh"
+  ap)
+    . "$DOORMAT_LIB/ap.sh"
     case $cmd in
-      status)  pi_status ;;
-      clients) pi_clients ;;
-      use)     [[ $# -eq 1 ]] || { usage; exit 2; }; with_lock pi_use "$1" ;;
-      health)  pi_health ;;
+      status)  ap_status ;;
+      clients) ap_clients ;;
+      use)     [[ $# -eq 1 ]] || { usage; exit 2; }; with_lock ap_use "$1" ;;
+      health)  ap_health ;;
       help|-h|--help) usage ;;
       *) usage; exit 2 ;;
     esac ;;

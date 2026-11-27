@@ -1,7 +1,7 @@
 # gen.sh output (when run inside the repo)
 /doormat.conf
 /keys/
-/pi/
+/ap/
 /vps/
 /exit/
 deploy/

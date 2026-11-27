@@ -74,7 +74,7 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE }}
           labels: |
             org.opencontainers.image.title=doormat
-            org.opencontainers.image.description=Raspberry Pi travel hotspot that tunnels its clients through a WireGuard exit node (${{ matrix.target }})
+            org.opencontainers.image.description=Travel hotspot that tunnels its clients through a WireGuard exit node (${{ matrix.target }})
             org.opencontainers.image.version=${{ needs.verify.outputs.version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
@@ -120,7 +120,7 @@ jobs:
           retention-days: 1
 
   # Bind each target's per-architecture digests to its release tags as one OCI
-  # image index, so `docker pull …:<tag>` resolves to arm64 on a Pi and amd64
+  # image index, so `docker pull …:<tag>` resolves to arm64 on ARM boards and amd64
   # elsewhere. Runs last: no tag is published unless every image built.
   merge:
     needs: [verify, build]

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Pi role: hotspot (hostapd + dnsmasq) -> kill switch -> active WireGuard tunnel.
+# AP role: hotspot (hostapd + dnsmasq) -> kill switch -> active WireGuard tunnel.
 # Everything here runs inside the doormat container's own network namespace.
 
 MODE_FILE=$STATE_DIR/mode
@@ -26,8 +26,8 @@ tun_for() {
 }
 tun_addr_for() {
   case $1 in
-    vps)    host_cidr "$VPS_SUBNET" "$VPS_PI_ID" ;;
-    direct) host_cidr "$DIRECT_SUBNET" "$DIRECT_PI_ID" ;;
+    vps)    host_cidr "$VPS_SUBNET" "$VPS_AP_ID" ;;
+    direct) host_cidr "$DIRECT_SUBNET" "$DIRECT_AP_ID" ;;
   esac
 }
 
@@ -262,10 +262,10 @@ release_ap_if() {
 }
 
 # ---------------------------------------------------------------- status
-pi_status() {
+ap_status() {
   local mode tun ap age hs st exit_ip drops
   mode=$(current_mode); tun=$(tun_for "$mode"); ap=$(find_ap_if || true)
-  echo "role      : pi"
+  echo "role      : ap"
   echo "mode      : $mode  (enabled: $MODES_ENABLED)"
   if ip link show dev "$tun" >/dev/null 2>&1; then
     age=$(wg_handshake_age "$tun")
@@ -290,7 +290,7 @@ pi_status() {
   echo "blocked   : ${drops:-0} packets dropped by kill switch"
 }
 
-pi_clients() {
+ap_clients() {
   local ap mac ip host
   ap=$(find_ap_if) || { echo "hotspot card not in container"; return 1; }
   printf '%-18s %-15s %-20s %s\n' MAC IP HOSTNAME SIGNAL
@@ -304,7 +304,7 @@ pi_clients() {
   done < <(iw dev "$ap" station dump 2>/dev/null | awk '/^Station/{print $2}')
 }
 
-pi_health() {
+ap_health() {
   local tun age
   pid_alive "$HOSTAPD_PID" || { echo "hostapd not running"; return 1; }
   tun=$(tun_for "$(current_mode)")
@@ -313,7 +313,7 @@ pi_health() {
   echo ok
 }
 
-pi_use() {
+ap_use() {
   local mode=$1 ap
   mode_enabled "$mode" || die "mode '$mode' is not enabled (MODES_ENABLED='$MODES_ENABLED')"
   [[ -r $(wg_conf "$(tun_for "$mode")") ]] || die "no WireGuard config for $mode"
@@ -324,7 +324,7 @@ pi_use() {
 }
 
 # ---------------------------------------------------------------- main
-pi_cycle() {
+ap_cycle() {
   local ap=$1 mode tun
   mode=$(current_mode); tun=$(tun_for "$mode")
   if ! ip link show dev "$tun" >/dev/null 2>&1; then
@@ -336,7 +336,7 @@ pi_cycle() {
   pid_alive "$DNSMASQ_PID" || { log "dnsmasq not running, restarting"; start_dnsmasq; }
 }
 
-pi_main() {
+ap_main() {
   [[ ${#AP_PASSPHRASE} -ge 8 ]] || die "AP_PASSPHRASE must be at least 8 characters"
   rm -f "$RUN_DIR"/*.pid "$RUN_DIR"/*.setconf   # /run/doormat survives container restarts
   local ap
@@ -344,7 +344,7 @@ pi_main() {
   AP_IF=$ap
   log "hotspot card: $ap ($AP_MATCH)"
 
-  pi_shutdown() {
+  ap_shutdown() {
     log "stopping"
     pid_alive "$HOSTAPD_PID" && kill "$(<"$HOSTAPD_PID")" 2>/dev/null
     pid_alive "$DNSMASQ_PID" && kill "$(<"$DNSMASQ_PID")" 2>/dev/null
@@ -354,7 +354,7 @@ pi_main() {
     log "card $AP_IF released (managed, down)"
     exit 0
   }
-  trap pi_shutdown TERM INT
+  trap ap_shutdown TERM INT
 
   # Order: kill switch + routing -> tunnel -> DHCP -> hostapd.
   with_lock switch_tunnel "$(current_mode)" "$ap" || die "could not set up firewall/routing"
@@ -375,6 +375,6 @@ pi_main() {
       pid_alive "$DNSMASQ_PID" && kill "$(<"$DNSMASQ_PID")" 2>/dev/null
       exit 1
     fi
-    with_lock pi_cycle "$ap"
+    with_lock ap_cycle "$ap"
   done
 }
