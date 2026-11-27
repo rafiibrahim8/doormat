@@ -11,7 +11,7 @@ host_find_card() {
     n=$(basename "$(dirname "$p")"); hit=
     case $key in
       driver) [[ $(basename "$(readlink -f "/sys/class/net/$n/device/driver")") == "$val" ]] && hit=1 ;;
-      mac)    [[ $(<"/sys/class/net/$n/address") == "${val,,}" ]] && hit=1 ;;
+      mac)    [[ " $(cat "/sys/class/net/$n/phy80211/macaddress" 2>/dev/null) $(<"/sys/class/net/$n/address") " == *" ${val,,} "* ]] && hit=1 ;;
       name)   [[ $n == "$val" ]] && hit=1 ;;
       *) die "AP_MATCH must be driver=…, mac=… or name=… (got '$AP_MATCH')" ;;
     esac

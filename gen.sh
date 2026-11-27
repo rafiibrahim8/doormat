@@ -22,7 +22,8 @@ while getopts ":c:h" o; do
 done
 shift $((OPTIND-1))
 (( $# <= 1 )) || usage 2
-DIR=$(realpath -m "${1:-.}")
+mkdir -p "${1:-.}"
+DIR=$(cd "${1:-.}" && pwd)
 CONF=${CONF:-$DIR/doormat.conf}
 
 mkdir -p "$DIR"
@@ -65,10 +66,10 @@ check_ifname() {
   [[ $AP_MATCH == "name=${!v}" ]] && err "$v must not be the hotspot card's name"
   return 0
 }
-check_endpoint() {   # host or IPv4/IPv6 literal, without a port
+check_endpoint() {   # IPv4 address or hostname, without a port (tunnels are IPv4-only)
   local v=$1 e=${!1}
   [[ -z $e ]] && return 0
-  if [[ $e == *:*:* ]]; then return 0; fi           # IPv6 literal
+  if [[ $e == *:*:* ]]; then err "$v: IPv6 endpoints are not supported (the containers are IPv4-only); use an IPv4 address or a hostname with an A record"; return 0; fi
   [[ $e == *:* ]] && err "$v must not include a port ('$e'); set the *_PORT / *_ENDPOINT_PORT keys instead"
   [[ $e =~ ^[A-Za-z0-9.-]+$ ]] || err "$v '$e' is not a valid IP address or hostname"
   return 0
@@ -101,7 +102,8 @@ check_int AP_CHANNEL 1 196
 CH5=" 36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165 169 173 177 "
 if is_int "$AP_CHANNEL"; then
   if [[ $AP_BAND == 2.4 ]]; then
-    (( AP_CHANNEL >= 1 && AP_CHANNEL <= 14 )) || err "AP_CHANNEL $AP_CHANNEL is not a 2.4 GHz channel (1-14)"
+    (( AP_CHANNEL >= 1 && AP_CHANNEL <= 13 )) || err "AP_CHANNEL $AP_CHANNEL is not usable on 2.4 GHz (1-13; 14 is 802.11b-only in Japan)"
+    (( AP_CHANNEL >= 12 )) && warn "AP_CHANNEL $AP_CHANNEL is not allowed in some countries (e.g. US/CA) and many phones skip it; prefer 1, 6 or 11"
   elif [[ $AP_BAND == 5 ]]; then
     [[ $CH5 == *" $AP_CHANNEL "* ]] || err "AP_CHANNEL $AP_CHANNEL is not a 5 GHz channel"
     (( AP_CHANNEL >= 52 && AP_CHANNEL <= 144 )) && warn "AP_CHANNEL $AP_CHANNEL is a DFS (radar) channel: hostapd may refuse or wait 60 s+; prefer 36-48 or 149-165"
@@ -115,7 +117,7 @@ case $AP_WIDTH in
   *) err "AP_WIDTH must be 20, 40 or 80 (got '$AP_WIDTH')" ;;
 esac
 check_int AP_MAX_CLIENTS 1 2007
-check_bool AP_HIDDEN AP_CLIENT_ISOLATION FORCE_DNS BLOCK_IPV6 KILL_SWITCH EXIT_BLOCK_LAN
+check_bool AP_HIDDEN AP_CLIENT_ISOLATION FORCE_DNS KILL_SWITCH EXIT_BLOCK_LAN
 [[ $LOG_LEVEL == info || $LOG_LEVEL == debug ]] || err "LOG_LEVEL must be info or debug"
 [[ $WG_IMPL =~ ^(kernel|userspace)$ ]] || err "WG_IMPL must be kernel or userspace (got '$WG_IMPL')"
 # Image: pull the published one (variant follows WG_IMPL, tag pinned to VERSION) or build locally.
@@ -131,7 +133,10 @@ if [[ -n $IMAGE_REPO ]]; then
   fi
   IMAGE=$IMAGE_REPO:$IMAGE_TAG; BUILD_LOCAL=false
 else
-  IMAGE=doormat:local; BUILD_LOCAL=true
+  # Tag = hash of the image source + variant: any script change or WG_IMPL switch is a new
+  # tag, so `docker compose up -d` rebuilds instead of reusing a stale local image.
+  src_hash=$(cd "$SRC/image" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)
+  IMAGE=doormat:local-$src_hash-$([[ $WG_IMPL == userspace ]] && echo userspace || echo base); BUILD_LOCAL=true
 fi
 check_int WG_MTU 1280 1500
 check_int WG_KEEPALIVE 1 3600
@@ -170,6 +175,8 @@ for d in $CLIENT_DNS; do
   fi
 done
 [[ -n ${CLIENT_DNS// /} ]] || err "CLIENT_DNS is empty"
+EXIT_BLOCK_EXTRA=$(norm_list "$EXIT_BLOCK_EXTRA")
+for c in $EXIT_BLOCK_EXTRA; do valid_cidr "$c" || valid_ip "$c" || err "EXIT_BLOCK_EXTRA: '$c' is not an IPv4 address or CIDR"; done
 
 NETS=("AP_SUBNET")
 if mode_enabled vps; then
@@ -248,11 +255,11 @@ image_lines() {  # image_lines main|aux
 COMMON_VARS=(LOG_LEVEL MODES_ENABLED WG_IMPL WG_MTU WG_KEEPALIVE WATCHDOG_INTERVAL HANDSHAKE_STALE)
 AP_VARS=(MODE AP_MATCH AP_SSID AP_PASSPHRASE AP_HIDDEN AP_COUNTRY AP_BAND AP_CHANNEL AP_WIDTH
          AP_CLIENT_ISOLATION AP_MAX_CLIENTS AP_HOSTAPD_EXTRA AP_SUBNET AP_ADDRESS DHCP_RANGE DHCP_LEASE
-         CLIENT_DNS FORCE_DNS BLOCK_IPV6 KILL_SWITCH IP_CHECK_URL RT_TABLE
+         CLIENT_DNS FORCE_DNS KILL_SWITCH IP_CHECK_URL RT_TABLE
          VPS_WG_IF VPS_SUBNET VPS_AP_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_AP_ID)
 VPS_VARS=(VPS_WG_IF VPS_SUBNET VPS_HOST_ID VPS_RT_TABLE VPS_PORT)
 EXIT_VARS=(VPS_WG_IF VPS_SUBNET VPS_EXIT_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_EXIT_ID DIRECT_PORT
-           EXIT_BLOCK_LAN)
+           EXIT_BLOCK_LAN EXIT_BLOCK_EXTRA)
 
 write_conf() {  # write_conf <file> <role> <vars...>
   local f=$1 role=$2 v; shift 2
@@ -281,11 +288,21 @@ services:
 EOF
 }
 
-compose_main_service() {  # compose_main_service <role>
+# Hash of this bundle's config. Compose only recreates a container when its service definition
+# changes, and a single-file bind mount keeps showing the old file after rsync replaces it, so
+# without this label a config change (even KILL_SWITCH) would silently not be applied.
+config_hash() {
+  local f
+  for f in "$b/doormat.conf" "$b"/wireguard/*.conf; do if [[ -f $f ]]; then cat "$f"; fi; done | sha256sum | cut -c1-16
+}
+
+compose_main_service() {  # compose_main_service <role>   (uses $b from the caller)
   local role=$1
   cat <<EOF
   doormat:
 $(image_lines main)
+    labels:
+      doormat.config-hash: "$(config_hash)"
     container_name: $COMPOSE_PROJECT
     restart: unless-stopped
     init: true
@@ -300,7 +317,7 @@ EOF
       net.ipv4.conf.all.rp_filter: "2"
       net.ipv4.conf.default.rp_filter: "2"
 EOF
-  if [[ $role == ap && $BLOCK_IPV6 == true ]]; then
+  if [[ $role == ap ]]; then   # IPv6 is never tunneled: always off in the AP container
     printf '      net.ipv6.conf.all.disable_ipv6: "1"\n      net.ipv6.conf.default.disable_ipv6: "1"\n'
   fi
   cat <<EOF
@@ -362,6 +379,8 @@ EOF
   # see the card; shares doormat's PID namespace so PID 1 = doormat. No Docker socket.
   doormat-phy:
 $(image_lines aux)
+    labels:
+      doormat.config-hash: "$(config_hash)"
     container_name: $COMPOSE_PROJECT-phy
     restart: unless-stopped
     depends_on: [doormat]
@@ -468,12 +487,12 @@ if mode_enabled vps; then gen_vps; elif [[ -d $DIR/vps ]]; then warn "vps mode d
 
 echo "Image: $IMAGE ($([[ $BUILD_LOCAL == true ]] && echo "built locally from image/" || echo "pulled"))"
 echo "Bundles written to $DIR:"
-for r in ap vps exit; do [[ -f $DIR/$r/compose.yml ]] && echo "  $r/"; done
+echo "  ap/"; mode_enabled vps && echo "  vps/"; echo "  exit/"
 cat <<EOF
 
 Deploy (copy each bundle, then start it; VPS first, then exit, then the AP host):
   rsync -a --delete --exclude state/ $DIR/<role>/ <host>:doormat/
-  ssh <host> 'cd doormat && docker compose up -d --build'
+  ssh <host> 'cd doormat && docker compose up -d'
 EOF
 mode_enabled vps && echo "  VPS: allow UDP $VPS_PORT in the provider firewall."
 mode_enabled direct && echo "  Exit (direct): forward UDP $DIRECT_ENDPOINT_PORT on the router to the exit host's $DIRECT_PORT."

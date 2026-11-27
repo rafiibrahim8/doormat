@@ -35,7 +35,9 @@ Phone ─Wi-Fi─► [doormat] ╡ dm-vps ══► VPS hub ══► exit node 
 | `vps` | VPS hub | nothing inbound (dials out to the VPS) | the exit node is behind CGNAT / no port-forward |
 | `direct` | exit node | public IPv4 + UDP port-forward | the exit node has a public IP |
 
-On/off is `docker compose up -d` / `down`; the active mode persists in `state/`.
+On/off is `docker compose up -d` / `down`. `MODE` is only the *initial* tunnel: after
+`doormat use <mode>` the choice is saved in `state/mode` (kept across redeploys) and wins over
+`MODE`. Delete `state/mode` on the AP host to fall back to `MODE`.
 
 ## AP host
 
@@ -46,7 +48,7 @@ The hotspot Wi-Fi card is **moved into that namespace**: it disappears from the 
 doormat runs and returns automatically when the container goes away.
 
 ```
-AP host host: uplink, other containers ── unchanged
+AP host: uplink, other containers ── unchanged
  ├─ doormat       own netns, bridge network, caps NET_ADMIN + NET_RAW
  │   ├─ <hotspot card>   hostapd + dnsmasq (DHCP only)
  │   ├─ routing, kill switch, DNS force, NAT   (all inside this netns)
@@ -115,7 +117,7 @@ runtime. Cards tested:
     `src=X` and make the container *reply* to X through the uplink.
   - **forward, policy drop:** only hotspot → active tunnel, and tunnel → hotspot for
     established/related flows. Everything else — tunnel → uplink (a tunnel peer pivoting to the
-    AP host host/LAN), uplink → tunnel, extra interfaces — is dropped. This is the kill switch.
+    AP host/LAN), uplink → tunnel, extra interfaces — is dropped. This is the kill switch.
   - **output:** the only thing the container may send out of the uplink is UDP from its own
     address (WireGuard). Echo replies, ICMP errors generated while forwarding, TCP resets, etc.
     never leave via the uplink.
@@ -124,8 +126,9 @@ runtime. Cards tested:
   - IPv6 from the hotspot dropped (IPv6 also disabled in the netns)
   - DNS force: any port-53 traffic from the hotspot is DNAT'd to `CLIENT_DNS`
   - masquerade the hotspot subnet into the tunnel; TCP MSS clamped to `WG_MTU − 40`
-  - safety switches (`KILL_SWITCH`, `FORCE_DNS`, `EXIT_BLOCK_LAN`) are only off on an explicit
-    `false`; any other value keeps them on.
+  - safety switches (`KILL_SWITCH`, `FORCE_DNS`, `EXIT_BLOCK_LAN`): `gen.sh` only accepts
+    `true`/`false`; inside the containers anything other than an explicit `false`/`no`/`0` keeps
+    them on. IPv6 is always blocked (not configurable — it is never tunneled).
 - **Sysctls** via compose (namespaced): `ip_forward=1`, `rp_filter=2`, `disable_ipv6=1`.
 - **Watchdog** (every `WATCHDOG_INTERVAL`): recreate a missing tunnel, re-resolve the endpoint
   when the handshake is stale, restore the route, restart hostapd/dnsmasq. If the hotspot card
@@ -159,7 +162,8 @@ sysctls `ip_forward=1`, `rp_filter=2`.
   replies go back to the AP host (WireGuard picks the most specific `AllowedIPs`). The VPS forwards
   only the AP host's tunnel address to the AP host, so the exit node cannot reach anything else through it.
 - Firewall: forward policy drop except tunnel → tunnel; tunnel peers can't open connections to
-  the container.
+  the container; output: only WireGuard UDP leaves (ICMP errors the hub generates while
+  forwarding — TTL exceeded, host unreachable — would otherwise reveal the VPS's IP).
 - **No NAT**: nothing ever egresses from the VPS IP. The host is untouched; open the UDP port in
   the provider firewall if it has one. (Docker-published ports bypass ufw's INPUT rules.)
 
@@ -171,7 +175,9 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
 - `direct` mode: WireGuard server, published UDP `DIRECT_PORT` (router port-forward needed).
 - Masquerades the tunnel subnets out of the container → Docker NAT → internet.
 - `EXIT_BLOCK_LAN` (default on): tunnel clients cannot reach private, loopback, link-local,
-  CGNAT, benchmarking or multicast ranges — i.e. the exit host's LAN.
+  CGNAT, benchmarking or multicast ranges — i.e. the exit host's LAN. `EXIT_BLOCK_EXTRA` adds
+  more addresses, e.g. the exit's own public IP (otherwise reachable via NAT hairpin, which can
+  expose the router's admin page or port-forwarded services).
 - Trust: the exit node's network sees your traffic metadata and anything not TLS-encrypted,
   and your traffic leaves under its IP. **In vps mode the VPS sees the same**: it decrypts the
   AP host's packets and re-encrypts them to the exit (DNS queries to `CLIENT_DNS`, TLS SNI, IPs).
@@ -232,9 +238,14 @@ hardware), `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOINT` (
     compose.yml
     doormat.conf      # this host's config subset
     wireguard/        # this host's tunnel config + keys, mounted read-only
-    image/            # Dockerfile + scripts, built locally
+    image/            # Dockerfile + scripts — only with IMAGE_REPO="" (local build)
     state/            # current mode (AP host), mounted into the container
   ```
+- **Config changes are applied:** each service carries a `doormat.config-hash` label (hash of
+  its config and WireGuard files), so `docker compose up -d` recreates the container whenever the
+  bundle's config changed. Without it Compose would keep the old container, and a single-file
+  bind mount keeps showing the old file after rsync replaces it. Local builds are tagged
+  `doormat:local-<hash of image/>-<variant>`, so script changes are rebuilt automatically.
 - **On/off persists via Docker:** `restart: unless-stopped` brings containers back after a
   reboot or crash. `docker stop`/`docker kill` count as manual stops and are not restarted —
   use `docker compose up -d`.

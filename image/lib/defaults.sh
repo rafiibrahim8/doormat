@@ -13,7 +13,8 @@
 : "${MEM_LIMIT:=128m}"
 : "${DOCKER_SUBNET:=}"               # AP host's doormat Docker network; empty = Docker picks
 : "${AVOID_SUBNETS=172.16.0.0/12}"   # subnets the hotspot/tunnels must not overlap (e.g. other VPNs on the
-                                     # AP host); 172.16/12 = Docker's default pools. Empty = no check.
+                                     # AP host); 172.16/12 = Docker's first default pools (it also
+                                     # uses 192.168.0.0/16 once those run out). Empty = no check.
 
 # --- hotspot (AP host) ----------------------------------------------------
 : "${AP_MATCH:=}"                    # required: hotspot card, driver=<name> | mac=<aa:bb:..> | name=<ifname>
@@ -36,7 +37,6 @@
 # --- client policy (AP host) ---------------------------------------------
 : "${CLIENT_DNS:=1.1.1.1}"           # space-separated; first one is the force-DNS target
 : "${FORCE_DNS:=true}"
-: "${BLOCK_IPV6:=true}"
 : "${KILL_SWITCH:=true}"
 : "${IP_CHECK_URL=https://api.ipify.org}"    # used by `doormat status`; empty = skip the check
 
@@ -70,6 +70,7 @@
 
 # --- exit -----------------------------------------------------------------
 : "${EXIT_BLOCK_LAN:=true}"          # tunnel clients cannot reach the exit node's private networks
+: "${EXIT_BLOCK_EXTRA:=}"            # more IPv4 addresses/CIDRs to block at the exit, e.g. its own public IP
 
 # --- watchdog -------------------------------------------------------------
 : "${WATCHDOG_INTERVAL:=30}"

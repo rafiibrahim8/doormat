@@ -20,6 +20,13 @@ vps_apply_nft() {
     echo "    type filter hook input priority filter; policy accept;"
     echo "    iifname \"$ifc\" ct state != { established, related } counter drop"
     echo "  }"
+    # Only WireGuard itself leaves the container. ICMP errors the hub generates while forwarding
+    # (TTL exceeded, host unreachable) would otherwise go to internet hosts from the VPS's IP.
+    echo "  chain output {"
+    echo "    type filter hook output priority filter; policy accept;"
+    echo "    oifname != { \"lo\", \"$ifc\" } udp sport $VPS_PORT accept comment \"WireGuard\""
+    echo "    oifname != { \"lo\", \"$ifc\" } counter drop comment \"hub emits nothing else\""
+    echo "  }"
     echo "}"
   } >"$RUN_DIR/rules.nft"
   nft -f "$RUN_DIR/rules.nft" || { log "nft rules failed to load"; return 1; }

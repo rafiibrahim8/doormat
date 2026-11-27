@@ -3,8 +3,9 @@
 A travel hotspot whose clients reach the internet through an **exit node** of your choice —
 no VPN app on the phone. It runs on any Linux machine with Docker and a Wi-Fi card that can be
 an access point: a Raspberry Pi, a mini PC, a laptop (the **AP host**). Only hotspot traffic is
-tunneled; the AP host and its other containers keep using the local network. If the tunnel is down, hotspot clients get no
-internet (kill switch); DNS is forced through the tunnel and IPv6 is blocked.
+tunneled; the AP host and its other containers keep using the local network. If the tunnel is
+down, hotspot clients get no internet (kill switch); DNS is forced through the tunnel and IPv6 is
+blocked.
 
 ```
 Phone ─Wi-Fi─► AP host [doormat] ══WireGuard══► VPS hub ══► exit node ─► internet (exit node's IP)
@@ -15,8 +16,26 @@ Everything runs in Docker; nothing on any host is changed outside the bundle dir
 one exception: the Wi-Fi regulatory country is kernel-wide on the AP host, runtime only).
 Design, threat model and tested hardware: [DESIGN.md](DESIGN.md).
 
+## Example: your home internet, anywhere
+
+You travel with the AP host (say a Raspberry Pi in your bag) and leave a PC running at home as
+the exit node. Somewhere else — another city, a friend's place, a hotel without a login page —
+connect the AP host to the local network and join its hotspot from your phone:
+
+- apps and websites see your **home IP** — banking, streaming and region-locked apps behave as if
+  you were at home;
+- apps that refuse to work over a VPN are fine, because the phone is just on Wi-Fi;
+- the local network only sees encrypted WireGuard traffic (plus the AP host's own lookup of the
+  tunnel endpoint's name, if you use a hostname), and if the tunnel drops the phone gets no
+  internet rather than leaking onto the local network.
+
+If your home connection has a public IPv4, the AP host connects to it directly (`direct` mode);
+if it's behind CGNAT, a small VPS relays between them (`vps` mode). The exit node doesn't have to
+be at home — any Linux box with Docker works (a friend's place, an office, a server).
+
 ## Contents
 
+- [Example: your home internet, anywhere](#example-your-home-internet-anywhere)
 - [How it fits together](#how-it-fits-together)
 - [Roles](#roles)
 - [Deploy step by step](#deploy-step-by-step)
@@ -75,7 +94,8 @@ the exit node. In vps mode the exit node needs nothing inbound.
 [tested cards](DESIGN.md#hotspot-card-selection)). The AP host's own internet uplink can be Ethernet
 or a second Wi-Fi card — whatever the AP host's default route is.
 
-**Workstation:** `bash` and `wg` (package `wireguard-tools`).
+**Workstation:** Linux or macOS with `bash` ≥ 4.4 (macOS: `brew install bash`) and `wg`
+(package `wireguard-tools`).
 
 ### 2. Find the AP host's hotspot card
 
@@ -200,9 +220,12 @@ until `docker compose up -d`. Real crashes restart automatically.
 ## Changing settings, backups, updates
 
 **Change a setting:** edit `~/doormat-deploy/doormat.conf`, run `./gen.sh ~/doormat-deploy`,
-rsync the changed bundle(s) as in step 4 and run `docker compose up -d` there. Hotspot settings
-(`AP_*`, `CLIENT_DNS`, …) only change the AP host bundle; tunnel settings (ports, subnets, MTU,
-modes) change all of them.
+rsync the changed bundle(s) as in step 4 and run `docker compose up -d` there — containers whose
+config changed are recreated automatically. Hotspot settings (`AP_*`, `CLIENT_DNS`, …) only change
+the AP host bundle; tunnel settings (ports, subnets, MTU, modes) change all of them.
+
+`MODE` only sets the tunnel the AP host starts with; `doormat use` saves your choice in
+`state/mode` on the AP host and that wins from then on (delete it to go back to `MODE`).
 
 **Backups:** keep a copy of `~/doormat-deploy/keys/` somewhere safe — if the keys are lost,
 `gen.sh` creates new ones and all three hosts must be redeployed. Known-good configs are worth
@@ -213,8 +236,17 @@ by copying one back and re-running `gen.sh`.
 the repo's `VERSION`), rsync all bundles, then on each host:
 
 ```sh
-cd doormat && docker compose pull && docker compose up -d
+cd doormat && docker compose up -d --build
 ```
+
+A new `VERSION` is a new image tag, so it is pulled automatically; in local-build mode
+(`IMAGE_REPO=""`) `--build` rebuilds from the updated scripts. With `IMAGE_VERSION=latest`, run
+`docker compose pull` first.
+
+**Publishing your own release** (maintainers/forks): bump `VERSION`, commit, then
+`git tag v$(cat VERSION) && git push --tags`. The workflow builds and pushes the images to
+`ghcr.io/<owner>/<repo>`. New GHCR packages are private: make the package **public** once
+(GitHub → Packages → doormat → Package settings) so hosts can pull without `docker login`.
 
 **Uninstall:** `docker compose -p doormat down` on each host, then delete `~/doormat` there
 (and `docker image rm` the doormat image if you like).
@@ -240,7 +272,7 @@ cd doormat && docker compose pull && docker compose up -d
 | hotspot visible, phone gets no IP address | `docker compose -p doormat logs doormat` (dnsmasq lines) |
 | containers gone after `docker stop` / `docker kill` | expected (manual stop) — `docker compose up -d` |
 | after a crash, the Wi-Fi card is stuck in AP mode on the host | `docker compose run --rm doormat-reset` (or just `docker compose up -d`) |
-| `docker compose pull` fails | no published image for that `VERSION` yet — set `IMAGE_REPO=""` to build locally |
+| `docker compose up` / `pull` fails: not found or denied | no published image for that `VERSION` yet, or the GHCR package is still private — set `IMAGE_REPO=""` to build locally |
 | more detail | `LOG_LEVEL=debug` in doormat.conf, re-run `gen.sh`, redeploy the bundle |
 
 ## Repository layout

@@ -1,6 +1,6 @@
 # Targets:
 #   base       kernel WireGuard only (default; every target host has the module)
-#   userspace  base + wireguard-go, for WG_IMPL=auto|userspace (Go stage only built then)
+#   userspace  base + wireguard-go, for WG_IMPL=userspace (Go stage only built then)
 
 FROM golang:1.22-alpine AS wireguard-go
 ARG WIREGUARD_GO_TAG=0.0.20230223

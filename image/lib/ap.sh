@@ -32,6 +32,9 @@ tun_addr_for() {
 }
 
 # ---------------------------------------------------------------- hotspot card
+# Permanent (wiphy) and current MAC of a card, space-padded; MAC randomisation changes only the latter.
+card_macs() { echo " $(cat "/sys/class/net/$1/phy80211/macaddress" 2>/dev/null) $(cat "/sys/class/net/$1/address" 2>/dev/null) "; }
+
 # Find the hotspot card inside this netns (moved in by doormat-phy).
 find_ap_if() {
   local p n key=${AP_MATCH%%=*} val=${AP_MATCH#*=}
@@ -40,7 +43,7 @@ find_ap_if() {
     n=$(basename "$(dirname "$p")")
     case $key in
       driver) [[ $(basename "$(readlink -f "/sys/class/net/$n/device/driver")") == "$val" ]] && { echo "$n"; return 0; } ;;
-      mac)    [[ $(<"/sys/class/net/$n/address") == "${val,,}" ]] && { echo "$n"; return 0; } ;;
+      mac)    [[ $(card_macs "$n") == *" ${val,,} "* ]] && { echo "$n"; return 0; } ;;
       name)   [[ $n == "$val" ]] && { echo "$n"; return 0; } ;;
       *) die "AP_MATCH must be driver=…, mac=… or name=… (got '$AP_MATCH')" ;;
     esac
@@ -61,7 +64,7 @@ uplink_dev() { ip -4 route show default | awk '{for(i=1;i<=NF;i++) if($i=="dev")
 
 # ---------------------------------------------------------------- firewall
 # Own table only; Docker's embedded-DNS rules in this netns are left alone.
-# Safety switches (KILL_SWITCH, FORCE_DNS, BLOCK_IPV6) are only off on an explicit "false".
+# Safety switches (KILL_SWITCH, FORCE_DNS) are only off on an explicit false/no/0; IPv6 is always blocked.
 apply_nft() {
   local ap=$1 tun=$2 up upaddr dns mss
   up=$(uplink_dev)
@@ -318,8 +321,8 @@ ap_use() {
   mode_enabled "$mode" || die "mode '$mode' is not enabled (MODES_ENABLED='$MODES_ENABLED')"
   [[ -r $(wg_conf "$(tun_for "$mode")") ]] || die "no WireGuard config for $mode"
   ap=$(find_ap_if) || die "hotspot card not in container yet"
-  echo "$mode" >"$MODE_FILE"
-  switch_tunnel "$mode" "$ap"
+  switch_tunnel "$mode" "$ap" || die "switch to $mode failed; mode unchanged (watchdog keeps the previous state)"
+  echo "$mode" >"$MODE_FILE"      # persist only after the switch succeeded
   log "switched to $mode"
 }
 

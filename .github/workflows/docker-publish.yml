@@ -159,6 +159,8 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
             -t "$REGISTRY_IMAGE:${VERSION}${{ matrix.suffix }}" \
             -t "$REGISTRY_IMAGE:${{ matrix.alias }}" \
             $(printf "$REGISTRY_IMAGE@sha256:%s " *)

@@ -35,7 +35,6 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 # =============================================================== hotspot client policy
 #CLIENT_DNS="1.1.1.1"                   # space-separated; first is the force-DNS target
 #FORCE_DNS=true                         # redirect every port-53 query to CLIENT_DNS
-#BLOCK_IPV6=true
 #KILL_SWITCH=true                       # hotspot traffic only ever leaves via the tunnel
 #IP_CHECK_URL="https://api.ipify.org"   # used by `doormat status`
 
@@ -60,6 +59,7 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 
 # =============================================================== exit node
 #EXIT_BLOCK_LAN=true                    # tunnel clients can't reach the exit's private networks
+#EXIT_BLOCK_EXTRA=""                    # more IPs/CIDRs to block at the exit, e.g. its own public IP
 
 # =============================================================== routing / docker
 #RT_TABLE=100                           # AP container netns
