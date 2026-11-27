@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# In-container CLI:  docker exec doormat doormat <command>
+set -uo pipefail
+
+DOORMAT_LIB=/usr/local/lib/doormat
+# shellcheck source=../lib/common.sh
+. "$DOORMAT_LIB/common.sh"
+
+role=${ROLE:-}
+load_config
+role=${role:-${ROLE:-}}
+[[ -n $role ]] || die "ROLE not set (environment or config)"
+ROLE=$role
+
+usage() {
+  case $ROLE in
+    pi) cat <<EOF
+usage: doormat <command>
+  status            mode, tunnel, exit IP, hotspot, kill-switch counter
+  clients           devices connected to the hotspot
+  use <vps|direct>  switch tunnel (hotspot keeps running)
+  health            exit 0 if hotspot is up and the tunnel has a fresh handshake
+EOF
+    ;;
+    *) cat <<EOF
+usage: doormat <command>
+  status   tunnel state and peers
+  health   exit 0 if the tunnel interface(s) are up
+EOF
+    ;;
+  esac
+}
+
+cmd=${1:-status}; shift || true
+case $ROLE in
+  pi)
+    . "$DOORMAT_LIB/pi.sh"
+    case $cmd in
+      status)  pi_status ;;
+      clients) pi_clients ;;
+      use)     [[ $# -eq 1 ]] || { usage; exit 2; }; with_lock pi_use "$1" ;;
+      health)  pi_health ;;
+      help|-h|--help) usage ;;
+      *) usage; exit 2 ;;
+    esac ;;
+  vps)
+    . "$DOORMAT_LIB/vps.sh"
+    case $cmd in
+      status) vps_status ;; health) vps_health ;; help|-h|--help) usage ;; *) usage; exit 2 ;;
+    esac ;;
+  exit)
+    . "$DOORMAT_LIB/exit.sh"
+    case $cmd in
+      status) exit_status ;; health) exit_health ;; help|-h|--help) usage ;; *) usage; exit 2 ;;
+    esac ;;
+  *) echo "no CLI for ROLE=$ROLE"; exit 2 ;;
+esac

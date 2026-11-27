@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Container entrypoint. ROLE comes from the compose environment:
+#   pi | phy | reset | vps | exit
+set -uo pipefail
+
+DOORMAT_LIB=/usr/local/lib/doormat
+# shellcheck source=../lib/common.sh
+. "$DOORMAT_LIB/common.sh"
+
+role=${ROLE:-}
+load_config
+role=${role:-${ROLE:-}}
+[[ -n $role ]] || die "ROLE not set (environment or config)"
+ROLE=$role                      # the environment wins over the config file
+
+case $ROLE in
+  pi)    . "$DOORMAT_LIB/pi.sh";   pi_main ;;
+  phy)   . "$DOORMAT_LIB/phy.sh";  phy_main ;;
+  reset) . "$DOORMAT_LIB/phy.sh";  reset_main ;;
+  vps)   . "$DOORMAT_LIB/vps.sh";  vps_main ;;
+  exit)  . "$DOORMAT_LIB/exit.sh"; exit_main ;;
+  *) die "unknown ROLE '$ROLE'" ;;
+esac

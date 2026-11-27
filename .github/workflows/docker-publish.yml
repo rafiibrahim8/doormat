@@ -1,0 +1,169 @@
+name: Build and Publish Docker Image
+
+# Releases are tag-driven only: push a tag matching the VERSION file (with or
+# without a leading "v") and this builds linux/amd64 + linux/arm64 images of both
+# image targets and publishes:
+#   ghcr.io/<owner>/<repo>:<version>, :latest                     (target base: kernel WireGuard)
+#   ghcr.io/<owner>/<repo>:<version>-userspace, :userspace        (target userspace: + wireguard-go)
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  # The tag is the single source of truth for the release version; refuse to
+  # build if the VERSION file disagrees, so an image version can never lie about
+  # its contents. Separate job so a mismatch fails in seconds.
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify VERSION matches the tag
+        id: version
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          echo "tag: $tag_version | VERSION: $file_version"
+          if [ "$tag_version" != "$file_version" ]; then
+            echo "::error::tag version ($tag_version) does not match VERSION ($file_version)"
+            exit 1
+          fi
+          echo "version=$tag_version" >> "$GITHUB_OUTPUT"
+
+  # One job per architecture × image target, each on a runner of that
+  # architecture, so nothing builds under QEMU emulation. Each job pushes only
+  # its own manifest, by digest and untagged; the merge job binds them to tags.
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        target: [base, userspace]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Prepare slug
+        run: |
+          platform="${{ matrix.platform }}"
+          echo "SLUG=${{ matrix.target }}-${platform//\//-}" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY_IMAGE }}
+          labels: |
+            org.opencontainers.image.title=doormat
+            org.opencontainers.image.description=Raspberry Pi travel hotspot that tunnels its clients through a WireGuard exit node (${{ matrix.target }})
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ./image
+          file: ./image/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # No tag here on purpose: push-by-digest leaves the manifest untagged
+          # so the merge job can point one tag at both platforms.
+          outputs: type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # Separate cache scopes per target and architecture, so they don't
+          # overwrite each other's layers every run.
+          cache-from: type=gha,scope=${{ env.SLUG }}
+          cache-to: type=gha,mode=max,scope=${{ env.SLUG }}
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ env.SLUG }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Bind each target's per-architecture digests to its release tags as one OCI
+  # image index, so `docker pull …:<tag>` resolves to arm64 on a Pi and amd64
+  # elsewhere. Runs last: no tag is published unless every image built.
+  merge:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: base
+            suffix: ''
+            alias: latest
+          - target: userspace
+            suffix: '-userspace'
+            alias: userspace
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ matrix.target }}-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          docker buildx imagetools create \
+            -t "$REGISTRY_IMAGE:${VERSION}${{ matrix.suffix }}" \
+            -t "$REGISTRY_IMAGE:${{ matrix.alias }}" \
+            $(printf "$REGISTRY_IMAGE@sha256:%s " *)
+
+      - name: Inspect published image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: docker buildx imagetools inspect "$REGISTRY_IMAGE:${VERSION}${{ matrix.suffix }}"

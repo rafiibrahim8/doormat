@@ -1,0 +1,78 @@
+# doormat.conf — the only file you edit. Run gen.sh after every change.
+# Commented lines show the default. Uncomment to override.
+
+# =============================================================== required
+AP_PASSPHRASE="change-me-please"        # hotspot WPA2 passphrase, 8-63 chars
+VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
+#VPS_PORT=51820                         # UDP port on the VPS (listen + published + dialled)
+#VPS_ENDPOINT_PORT=51820                # only if the provider maps a different outside port
+
+# =============================================================== modes
+#MODES_ENABLED="vps"                    # "vps", "direct" or "vps direct"
+#MODE="vps"                             # tunnel the Pi starts with
+#DIRECT_ENDPOINT=""                     # exit node public IP/name (required if direct enabled)
+#DIRECT_PORT=51820                      # UDP port on the exit node (listen + published)
+#DIRECT_ENDPOINT_PORT=51820             # router's forwarded port the Pi dials (if different)
+
+# =============================================================== hotspot (Pi)
+#AP_MATCH="driver=brcmfmac"             # which card: driver=… | mac=… | name=…
+                                        # e.g. a USB dongle: AP_MATCH="driver=mt7921u"
+#AP_SSID="doormat"
+#AP_HIDDEN=false
+#AP_COUNTRY="US"                        # kernel-wide; 00 = world (2.4 GHz only). Some cards won't
+                                        # beacon under some country codes - see DESIGN.md
+#AP_BAND="2.4"                          # 2.4 | 5
+#AP_CHANNEL=6
+#AP_WIDTH=20                            # 20 | 40 | 80 (80 = 5 GHz only); 40/80 need a valid channel pair/block
+#AP_CLIENT_ISOLATION=false
+#AP_MAX_CLIENTS=8
+#AP_HOSTAPD_EXTRA=""                    # raw hostapd.conf lines (newline-separated)
+#AP_SUBNET="10.77.0.0/24"
+#AP_ADDRESS="10.77.0.1"
+#DHCP_RANGE="10.77.0.50,10.77.0.150"
+#DHCP_LEASE="12h"
+
+# =============================================================== hotspot client policy
+#CLIENT_DNS="1.1.1.1"                   # space-separated; first is the force-DNS target
+#FORCE_DNS=true                         # redirect every port-53 query to CLIENT_DNS
+#BLOCK_IPV6=true
+#KILL_SWITCH=true                       # hotspot traffic only ever leaves via the tunnel
+#IP_CHECK_URL="https://api.ipify.org"   # used by `doormat status`
+
+# =============================================================== WireGuard
+#WG_IMPL="kernel"                       # kernel | userspace (wireguard-go; image variant "-userspace")
+#WG_MTU=1380
+#WG_KEEPALIVE=25
+
+# vps mode
+#VPS_WG_IF="dm-vps"
+#VPS_SUBNET="10.66.2.0/24"
+#VPS_HOST_ID=1
+#VPS_PI_ID=2
+#VPS_EXIT_ID=3
+#VPS_RT_TABLE=200
+
+# direct mode
+#DIRECT_WG_IF="dm-direct"
+#DIRECT_SUBNET="10.66.1.0/24"
+#DIRECT_EXIT_ID=1
+#DIRECT_PI_ID=2
+
+# =============================================================== exit node
+#EXIT_BLOCK_LAN=true                    # tunnel clients can't reach the exit's private networks
+
+# =============================================================== routing / docker
+#RT_TABLE=100                           # Pi container netns
+#COMPOSE_PROJECT="doormat"
+#IMAGE_REPO="ghcr.io/rafiibrahim8/doormat"   # published image; IMAGE_REPO="" builds locally instead
+#IMAGE_VERSION=""                       # tag to pull; empty = this repo's VERSION (recommended)
+#DOCKER_SUBNET=""                       # Pi's doormat network; empty = Docker picks
+#AVOID_SUBNETS="172.16.0.0/12"          # hotspot/tunnel subnets must not overlap these (add other
+                                        # VPNs on the Pi, e.g. "10.8.0.0/24 172.16.0.0/12"); "" = off
+#CPU_LIMIT=0.5
+#MEM_LIMIT="128m"
+
+# =============================================================== misc
+#LOG_LEVEL="info"                       # info | debug
+#WATCHDOG_INTERVAL=30                   # seconds
+#HANDSHAKE_STALE=180                    # seconds before re-resolving the endpoint

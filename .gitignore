@@ -1,0 +1,11 @@
+# gen.sh output (when run inside the repo)
+/doormat.conf
+/keys/
+/pi/
+/vps/
+/exit/
+deploy/
+# private working directories (keys, passphrases, backups)
+backups/
+*.key
+*.pub
