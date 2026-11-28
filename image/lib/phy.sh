@@ -33,12 +33,20 @@ reset_card() {
 }
 
 # Does doormat's network namespace already hold a wireless card? /proc/1/net is the namespace of
-# PID 1 in our shared PID namespace, i.e. doormat's. Anything there besides loopback, Docker's
-# eth*, and the tunnel interfaces is the hotspot card.
+# PID 1 in our shared PID namespace, i.e. doormat's. /proc/<pid>/net/wireless lists exactly the
+# wireless interfaces there (CONFIG_CFG80211_WEXT, standard on distro kernels). Only if a kernel
+# lacks it, fall back to "any interface that isn't loopback, Docker's eth*, a tunnel of ours, or
+# one of the fallback tunnel devices the kernel creates in every new namespace".
 doormat_holds_card() {
   local n
+  if [[ -r /proc/1/net/wireless ]]; then
+    awk 'NR>2 && NF{found=1} END{exit !found}' /proc/1/net/wireless
+    return
+  fi
   for n in $(awk -F: 'NR>2{gsub(/[[:space:]]/,"",$1); print $1}' /proc/1/net/dev 2>/dev/null); do
-    case " lo $VPS_WG_IF $EXIT_PUBLIC_WG_IF $AP_PUBLIC_WG_IF " in *" $n "*) continue ;; esac
+    case " lo $VPS_WG_IF $EXIT_PUBLIC_WG_IF $AP_PUBLIC_WG_IF sit0 tunl0 gre0 gretap0 erspan0 ip_vti0 ip6_vti0 ip6tnl0 ip6gre0 " in
+      *" $n "*) continue ;;
+    esac
     [[ $n == eth* ]] && continue
     return 0
   done

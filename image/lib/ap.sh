@@ -178,7 +178,8 @@ tun_up() {
   local mode=$1 tun
   tun=$(tun_for "$mode")
   wg_up "$tun" "$(tun_addr_for "$mode")" || return 1
-  [[ $mode == ap-public ]] && ap_public_restore_endpoint "$tun"
+  # only for a freshly created interface: on a live one the current (roamed) endpoint wins
+  [[ $mode == ap-public && $WG_UP_CREATED == 1 ]] && ap_public_restore_endpoint "$tun"
   return 0
 }
 
@@ -374,9 +375,7 @@ ap_cycle() {
     log "reconciling: firewall/routing built for '${applied:-nothing}', want '$mode $(uplink_addr)'"
     switch_tunnel "$mode" "$ap" || log "reconcile failed; retrying next cycle"
   fi
-  if ! ip link show dev "$tun" >/dev/null 2>&1; then
-    tun_up "$mode" || true
-  fi
+  tun_up "$mode" || true     # idempotent: creates, or repairs a half-configured interface
   ensure_tun_route "$tun"
   wg_maintain_endpoint "$tun"
   [[ $mode == ap-public ]] && ap_public_save_endpoint "$tun"

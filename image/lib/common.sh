@@ -113,18 +113,25 @@ wg_up() {
   local ifc=$1 addr=$2 conf tmp
   conf=$(wg_conf "$ifc")
   [[ -r $conf ]] || { log "missing WireGuard config $conf"; return 1; }
+  WG_UP_CREATED=0
   if ip link show dev "$ifc" >/dev/null 2>&1; then
-    if [[ $(wg show "$ifc" private-key 2>/dev/null) =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then return 0; fi
+    if [[ $(wg show "$ifc" private-key 2>/dev/null) =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then
+      # configured: make sure address and link state are right too (idempotent repair)
+      ip addr replace "$addr" dev "$ifc" 2>/dev/null || true
+      ip link set dev "$ifc" mtu "$WG_MTU" up 2>/dev/null || true
+      return 0
+    fi
     log "$ifc exists but is not configured; recreating"
     ip link del "$ifc" 2>/dev/null || true
   fi
   wg_create_link "$ifc" || { log "could not create $ifc"; return 1; }
   tmp=$RUN_DIR/$ifc.setconf
-  grep -viE '^[[:space:]]*Endpoint[[:space:]]*=' "$conf" >"$tmp"
+  ( umask 077; grep -viE '^[[:space:]]*Endpoint[[:space:]]*=' "$conf" >"$tmp" )   # holds the private key
   if ! wg setconf "$ifc" "$tmp"; then rm -f "$tmp"; ip link del "$ifc" 2>/dev/null; return 1; fi
   rm -f "$tmp"
-  ip addr add "$addr" dev "$ifc"
+  ip addr replace "$addr" dev "$ifc"
   ip link set dev "$ifc" mtu "$WG_MTU" up
+  WG_UP_CREATED=1
   log "tunnel $ifc up ($addr)"
   wg_set_endpoint "$ifc" || true
 }

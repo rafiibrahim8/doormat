@@ -156,11 +156,17 @@ if [[ -n $IMAGE_REPO ]]; then
   # The pin is a version string: the published image only matches these scripts if image/ is
   # unchanged since the v$VERSION tag. Warn when that can't be true.
   repo_version=$(tr -d '[:space:]' < "$SRC/VERSION")
-  if [[ $IMAGE_VERSION == "$repo_version" ]] && git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1; then
-    if ! git -C "$SRC" rev-parse -q --verify "refs/tags/v$repo_version" >/dev/null; then
-      warn "tag v$repo_version doesn't exist here: $IMAGE is probably not published yet (release it, or use IMAGE_REPO=\"\" to build locally)"
-    elif ! git -C "$SRC" diff --quiet "v$repo_version" -- image/; then
-      warn "image/ differs from tag v$repo_version: $IMAGE does not contain these scripts (bump VERSION and release, or use IMAGE_REPO=\"\")"
+  if [[ $IMAGE_VERSION != "$repo_version" ]]; then
+    warn "IMAGE_VERSION=$IMAGE_VERSION but this repo is $repo_version: the image's scripts may not understand this config (modes, keys). Prefer the default, or IMAGE_REPO=\"\""
+  elif git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1; then
+    rel_tag=""
+    for t in "v$repo_version" "$repo_version"; do      # the workflow accepts both tag forms
+      git -C "$SRC" rev-parse -q --verify "refs/tags/$t" >/dev/null 2>&1 && { rel_tag=$t; break; }
+    done
+    if [[ -z $rel_tag ]]; then
+      warn "no tag v$repo_version here: $IMAGE is probably not published yet (release it, or use IMAGE_REPO=\"\" to build locally)"
+    elif ! git -C "$SRC" diff --quiet "$rel_tag" -- image/ 2>/dev/null || [[ -n $(git -C "$SRC" status --porcelain --untracked-files=all -- image/ 2>/dev/null) ]]; then
+      warn "image/ differs from tag $rel_tag (or git couldn't tell): $IMAGE may not contain these scripts (bump VERSION and release, or use IMAGE_REPO=\"\")"
     fi
   fi
 else

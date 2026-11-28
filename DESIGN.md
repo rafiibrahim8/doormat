@@ -93,8 +93,9 @@ runtime. Cards tested:
   cap `NET_ADMIN`. No Docker socket, no `pid: host`, not privileged.
 - Finds the card matching `AP_MATCH` on the host, resets it to `managed` if it was left in AP
   mode, moves it into doormat's namespace **once**. It never sweeps again, and if doormat's
-  namespace already holds a wireless interface (read via `/proc/1/net/dev`, PID 1 being doormat)
-  it moves nothing — so restarting only the helper can't grab a second matching card (identical
+  namespace already holds a wireless interface (`/proc/1/net/wireless`, PID 1 being doormat; on
+  kernels without it, a name check that ignores loopback, Docker's eth*, our tunnels and the
+  fallback tunnel devices like `sit0`) it moves nothing — so restarting only the helper can't grab a second matching card (identical
   dongle, re-plugged uplink with the same name).
 - Then it **drops privileges**: `su-exec nobody` with an empty capability set for the rest of its
   life, so no root process holding `NET_ADMIN` in the host network namespace idles inside the
@@ -313,7 +314,9 @@ Isolation (on the AP host):
 3. `docker compose down` → card back on the host, same name, `managed`, down.
 4. Kill the entrypoint process from the host (a real crash) → Docker restarts both containers,
    the helper moves the card in again, hotspot back within seconds.
-5. Reboot → returns to the last state.
+5. Reboot → returns to the last state, including the helper starting after doormat (Docker
+   starts restart-policy containers in no fixed order at boot; the crash case in item 4 has been
+   verified on hardware, the boot ordering has not).
 
 End-to-end (phone on the hotspot, AP host on a network other than the exit's):
 6. Exit IP = the exit node's public IP; DNS only via `CLIENT_DNS`; no IPv6.
