@@ -62,7 +62,8 @@ AP host: uplink, other containers ── unchanged
  │   ├─ <hotspot card>   hostapd + dnsmasq (DHCP only)
  │   ├─ routing, kill switch, DNS force, NAT   (all inside this netns)
  │   ├─ dm-vps / dm-exit-pub / dm-ap-pub   WireGuard (client; server in ap-public)
- │   └─ eth0 → Docker bridge → host   (the host only sees a container sending UDP)
+ │   └─ eth0 → Docker bridge → host   (the host sees a container sending UDP; in ap-public
+ │                                     also receiving it on the published AP_PUBLIC_PORT)
  └─ doormat-phy   helper: moves the hotspot card into doormat's netns
 ```
 
@@ -153,6 +154,7 @@ runtime. Cards tested:
 | Item | Effect |
 |---|---|
 | Docker | one bridge network + veth, two containers — like any compose project |
+| Published port | only with ap-public enabled: UDP `AP_PUBLIC_PORT` (default 31820, below the ephemeral range) is published on the AP host — even while another mode is active — and must be free there |
 | Hotspot card | absent from the host while doormat runs; returns on stop |
 | Wi-Fi regulatory domain | **kernel-wide**, not per-namespace: doormat sets `AP_COUNTRY` for the whole AP host (runtime only; a reboot resets it). The only global side effect. |
 | WireGuard kernel module | loaded on first use (shared kernel) |
@@ -185,7 +187,11 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
 - `exit-public` mode: WireGuard server, published UDP `EXIT_PUBLIC_PORT` (router port-forward
   needed).
 - `ap-public` mode: WireGuard client that dials `AP_PUBLIC_ENDPOINT` with `PersistentKeepalive`
-  (re-resolved when the handshake is stale). No published ports, no router changes.
+  (re-resolved when the handshake is stale). No published ports, no router changes. It dials for
+  as long as ap-public is enabled in its bundle — whatever network now has that address sees
+  WireGuard traffic from the exit's IP — so enable it only while you use it. On the AP side the
+  exit's last address is saved (`state/ap-public.endpoint`) and restored whenever the tunnel is
+  recreated, so the AP re-handshakes at once instead of waiting for the exit to rekey.
 - Masquerades the tunnel subnets out of the container → Docker NAT → internet.
 - `EXIT_BLOCK_LAN` (default on): tunnel clients cannot reach private, loopback, link-local,
   CGNAT, benchmarking or multicast ranges — i.e. the exit host's LAN. `EXIT_BLOCK_EXTRA` adds
@@ -296,7 +302,7 @@ End-to-end (phone on the hotspot, AP host on a network other than the exit's):
 
 Simulation (no Wi-Fi hardware needed): VPS and exit containers from generated bundles, plus a
 container running the real `ap.sh` firewall/routing with a Docker network standing in for the
-hotspot and a "phone" container. Checks: both modes carry traffic and the target only sees the
+hotspot and a "phone" container. Checks: all three modes carry traffic and the target only sees the
 exit's address; forced DNS; with the tunnel removed the phone is blocked even though the target
 is reachable from the AP host's uplink; watchdog recovery; mode switch; a tunnel peer trying to reach
 the AP host's LAN through the tunnel is dropped.

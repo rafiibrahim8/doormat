@@ -151,6 +151,35 @@ ensure_tun_route() {
   ip route replace default dev "$tun" metric 100 table "$RT_TABLE"
 }
 
+# ap-public: the AP has no Endpoint for the exit (the exit dials in). After the interface is
+# recreated (restart, mode switch) it can't send until the exit re-handshakes, which can take
+# up to ~3 min. Remember the exit's last address and restore it so the AP re-handshakes at once.
+AP_PUBLIC_EP_FILE=$STATE_DIR/ap-public.endpoint
+ap_public_save_endpoint() {
+  local tun=$1 ep age
+  age=$(wg_handshake_age "$tun"); (( age >= 0 && age <= HANDSHAKE_STALE )) || return 0
+  ep=$(wg show "$tun" endpoints 2>/dev/null | awk '$2!="(none)"{print $2; exit}')
+  [[ -n $ep && $ep != "$(cat "$AP_PUBLIC_EP_FILE" 2>/dev/null)" ]] && echo "$ep" >"$AP_PUBLIC_EP_FILE"
+  return 0
+}
+ap_public_restore_endpoint() {
+  local tun=$1 ep pk
+  [[ -r $AP_PUBLIC_EP_FILE ]] || return 0
+  ep=$(<"$AP_PUBLIC_EP_FILE"); pk=$(wg show "$tun" peers 2>/dev/null | head -1)
+  [[ -n $ep && -n $pk ]] || return 0
+  wg set "$tun" peer "$pk" endpoint "$ep" 2>/dev/null && debug "$tun: restored exit endpoint $ep"
+  return 0
+}
+
+# wg_up for <mode>'s tunnel, plus the ap-public endpoint restore.
+tun_up() {
+  local mode=$1 tun
+  tun=$(tun_for "$mode")
+  wg_up "$tun" "$(tun_addr_for "$mode")" || return 1
+  [[ $mode == ap-public ]] && ap_public_restore_endpoint "$tun"
+  return 0
+}
+
 # Bring the tunnel for <mode> up, take any other tunnel down, re-point routing/NAT.
 switch_tunnel() {
   local mode=$1 ap=$2 tun m
@@ -161,7 +190,7 @@ switch_tunnel() {
   done
   apply_nft "$ap" "$tun" || return 1      # kill switch points at the new tunnel first
   apply_rules "$ap" "$tun"
-  wg_up "$tun" "$(tun_addr_for "$mode")" || log "tunnel $tun not up yet (watchdog retries)"
+  tun_up "$mode" || log "tunnel $tun not up yet (watchdog retries)"
   ensure_tun_route "$tun"
 }
 
@@ -323,7 +352,7 @@ ap_use() {
   mode_enabled "$mode" || die "mode '$mode' is not enabled (MODES_ENABLED='$MODES_ENABLED')"
   [[ -r $(wg_conf "$(tun_for "$mode")") ]] || die "no WireGuard config for $mode"
   ap=$(find_ap_if) || die "hotspot card not in container yet"
-  switch_tunnel "$mode" "$ap" || die "switch to $mode failed; mode unchanged (watchdog keeps the previous state)"
+  switch_tunnel "$mode" "$ap" || die "switch to $mode failed; saved mode unchanged (the watchdog brings the previous tunnel back)"
   echo "$mode" >"$MODE_FILE"      # persist only after the switch succeeded
   log "switched to $mode"
 }
@@ -333,10 +362,11 @@ ap_cycle() {
   local ap=$1 mode tun
   mode=$(current_mode); tun=$(tun_for "$mode")
   if ! ip link show dev "$tun" >/dev/null 2>&1; then
-    wg_up "$tun" "$(tun_addr_for "$mode")" || true
+    tun_up "$mode" || true
   fi
   ensure_tun_route "$tun"
   wg_maintain_endpoint "$tun"
+  [[ $mode == ap-public ]] && ap_public_save_endpoint "$tun"
   pid_alive "$HOSTAPD_PID" || { log "hostapd not running, restarting"; start_hostapd; }
   pid_alive "$DNSMASQ_PID" || { log "dnsmasq not running, restarting"; start_dnsmasq; }
 }
@@ -344,7 +374,11 @@ ap_cycle() {
 ap_main() {
   [[ ${#AP_PASSPHRASE} -ge 8 ]] || die "AP_PASSPHRASE must be at least 8 characters"
   rm -f "$RUN_DIR"/*.pid "$RUN_DIR"/*.setconf   # /run/doormat survives container restarts
-  local ap
+  local ap saved
+  saved=$(cat "$MODE_FILE" 2>/dev/null || true)
+  if [[ -n $saved ]] && ! mode_enabled "$saved"; then
+    log "saved mode '$saved' (state/mode) is not enabled; using MODE=$MODE"
+  fi
   ap=$(wait_for_ap_if)
   AP_IF=$ap
   log "hotspot card: $ap ($AP_MATCH)"

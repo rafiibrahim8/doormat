@@ -4,7 +4,7 @@
 
 # --- general --------------------------------------------------------------
 : "${MODES_ENABLED:=vps}"            # space-separated: vps exit-public ap-public
-: "${MODE:=vps}"                     # initial tunnel on the AP host (must be in MODES_ENABLED)
+: "${MODE:=}"                        # initial tunnel on the AP host; empty = first of MODES_ENABLED
 : "${IMAGE_REPO=ghcr.io/rafiibrahim8/doormat}"   # published image; set to "" to build locally
 : "${IMAGE_VERSION:=}"               # image tag; empty = the repo's VERSION file (pinned)
 : "${COMPOSE_PROJECT:=doormat}"
@@ -70,7 +70,8 @@
 
 # ap-public mode: the AP host has a public IPv4 where it is; the exit node dials it
 : "${AP_PUBLIC_ENDPOINT:=}"          # required when enabled: AP host's public IP or hostname (e.g. DDNS)
-: "${AP_PUBLIC_PORT:=51820}"         # UDP port the AP container listens on / publishes
+: "${AP_PUBLIC_PORT:=31820}"         # UDP port the AP container listens on / publishes (published on the
+                                     # AP host whenever ap-public is enabled; below the ephemeral range)
 : "${AP_PUBLIC_ENDPOINT_PORT:=$AP_PUBLIC_PORT}"       # port the exit dials (if forwarded differently)
 : "${AP_PUBLIC_WG_IF:=dm-ap-pub}"
 : "${AP_PUBLIC_SUBNET:=10.66.3.0/24}"

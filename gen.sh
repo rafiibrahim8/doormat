@@ -45,6 +45,7 @@ ROLE=gen
 # Normalise whitespace-separated lists (stray/double spaces would break dnsmasq/nft).
 norm_list() { local -a a; read -ra a <<<"$1"; echo "${a[*]}"; }
 CLIENT_DNS=$(norm_list "$CLIENT_DNS"); MODES_ENABLED=$(norm_list "$MODES_ENABLED")
+[[ -n $MODE ]] || MODE=${MODES_ENABLED%% *}      # default: the first enabled mode
 AVOID_SUBNETS=$(norm_list "$AVOID_SUBNETS")
 
 # ------------------------------------------------------------------ validation
@@ -81,7 +82,14 @@ check_id() {  # check_id SUBNET_VAR ID_VAR
   is_int "${!i}" && (( ${!i} >= 1 && ${!i} < $(subnet_size "${!s}") - 1 )) || err "$i must be a host number inside $s (got '${!i}')"
 }
 
-for m in $MODES_ENABLED; do [[ $m =~ ^(vps|exit-public|ap-public)$ ]] || err "MODES_ENABLED: unknown mode '$m' (vps, exit-public, ap-public)"; done
+seen_modes=" "
+for m in $MODES_ENABLED; do
+  if [[ $m == direct ]]; then err "MODES_ENABLED: mode 'direct' was renamed to 'exit-public' (and DIRECT_* keys to EXIT_PUBLIC_*)"
+  elif [[ ! $m =~ ^(vps|exit-public|ap-public)$ ]]; then err "MODES_ENABLED: unknown mode '$m' (vps, exit-public, ap-public)"
+  elif [[ $seen_modes == *" $m "* ]]; then err "MODES_ENABLED lists '$m' more than once"; fi
+  seen_modes+="$m "
+done
+for v in $(compgen -v DIRECT_); do err "$v is no longer used: DIRECT_* keys were renamed to EXIT_PUBLIC_* (mode 'direct' -> 'exit-public')"; done
 [[ -n ${MODES_ENABLED// /} ]] || err "MODES_ENABLED is empty"
 mode_enabled "$MODE" || err "MODE '$MODE' is not in MODES_ENABLED ('$MODES_ENABLED')"
 
@@ -204,11 +212,15 @@ if mode_enabled ap-public; then
   check_cidr AP_PUBLIC_SUBNET; check_ifname AP_PUBLIC_WG_IF
   check_id AP_PUBLIC_SUBNET AP_PUBLIC_AP_ID; check_id AP_PUBLIC_SUBNET AP_PUBLIC_EXIT_ID
   [[ $AP_PUBLIC_AP_ID != "$AP_PUBLIC_EXIT_ID" ]] || err "AP_PUBLIC_*_ID values must be distinct"
+  if is_int "$AP_PUBLIC_PORT" && (( AP_PUBLIC_PORT >= 32768 && AP_PUBLIC_PORT <= 60999 )) && [[ $MODES_ENABLED != ap-public ]]; then
+    warn "AP_PUBLIC_PORT $AP_PUBLIC_PORT is in Linux's ephemeral port range; the AP host's other tunnels could pick it by chance. Prefer a port below 32768 (default 31820)."
+  fi
   NETS+=("AP_PUBLIC_SUBNET")
 fi
 # Tunnel interface names of enabled modes must be distinct.
-seen_ifs=" "
+seen_ifs=" "; seen_m=" "
 for m in $MODES_ENABLED; do
+  [[ $seen_m == *" $m "* ]] && continue; seen_m+="$m "     # duplicates are reported above
   case $m in vps) v=VPS_WG_IF ;; exit-public) v=EXIT_PUBLIC_WG_IF ;; ap-public) v=AP_PUBLIC_WG_IF ;; *) continue ;; esac
   [[ $seen_ifs == *" ${!v} "* ]] && err "$v '${!v}' is used by another enabled mode; tunnel interface names must differ"
   seen_ifs+="${!v} "
@@ -509,7 +521,7 @@ PrivateKey = $(priv exit)
 [Peer]
 # AP host (ap-public: the exit dials it)
 PublicKey = $(pub ap)
-AllowedIPs = $AP_PUBLIC_SUBNET
+AllowedIPs = $(host_ip "$AP_PUBLIC_SUBNET" "$AP_PUBLIC_AP_ID")/32
 Endpoint = $(endpoint "$AP_PUBLIC_ENDPOINT" "$AP_PUBLIC_ENDPOINT_PORT")
 PersistentKeepalive = $WG_KEEPALIVE
 EOF
@@ -539,6 +551,6 @@ Deploy (copy each bundle, then start it; VPS first, then exit, then the AP host)
 EOF
 mode_enabled vps && echo "  VPS: allow UDP $VPS_PORT in the provider firewall."
 mode_enabled exit-public && echo "  Exit (exit-public): forward UDP $EXIT_PUBLIC_ENDPOINT_PORT on its router to the exit host's $EXIT_PUBLIC_PORT."
-mode_enabled ap-public && echo "  AP host (ap-public): UDP $AP_PUBLIC_ENDPOINT_PORT must reach the AP host's $AP_PUBLIC_PORT where you are; keep AP_PUBLIC_ENDPOINT current (DDNS name or edit + redeploy exit)."
+mode_enabled ap-public && echo "  AP host (ap-public): UDP $AP_PUBLIC_ENDPOINT_PORT must reach the AP host's $AP_PUBLIC_PORT where you are (published on the AP host while ap-public is enabled). Keep AP_PUBLIC_ENDPOINT current (DDNS name, or edit + redeploy the exit); the exit keeps dialling it while ap-public is enabled there."
 if (( ${#WARNINGS[@]} )); then printf 'warning: %s\n' "${WARNINGS[@]}"; fi
 exit 0

@@ -25,9 +25,9 @@ connect the AP host to the local network and join its hotspot from your phone:
 - apps and websites see your **home IP** — banking, streaming and region-locked apps behave as if
   you were at home;
 - apps that refuse to work over a VPN are fine, because the phone is just on Wi-Fi;
-- the local network only sees encrypted WireGuard traffic (plus the AP host's own lookup of the
-  tunnel endpoint's name, if you use a hostname), and if the tunnel drops the phone gets no
-  internet rather than leaking onto the local network.
+- the local network only sees encrypted WireGuard traffic (plus the AP host's own DNS lookups of
+  the tunnel endpoint's name and of `IP_CHECK_URL` for `doormat status`), and if the tunnel drops
+  the phone gets no internet rather than leaking onto the local network.
 
 If your home connection has a public IPv4, the AP host connects to it directly (`exit-public`);
 if the place you're staying gives the AP host a public IPv4 but home doesn't, home connects to
@@ -91,12 +91,16 @@ kernel WireGuard (any current distro).
 **VPS** (vps mode): allow UDP `51820` (or your `VPS_PORT`) in the provider's firewall /
 security group. A host firewall such as ufw needs no change — Docker-published ports bypass it.
 
-**Exit node** (exit-public only): forward UDP `51820` (or your `EXIT_PUBLIC_PORT`) on its router
-to the exit node. In vps and ap-public modes the exit node needs nothing inbound.
+**Exit node** (exit-public only): forward UDP `EXIT_PUBLIC_ENDPOINT_PORT` (default `51820`) on its
+router to the exit node's `EXIT_PUBLIC_PORT`. In vps and ap-public modes the exit node needs
+nothing inbound.
 
-**AP host** (ap-public only): UDP `51820` (or your `AP_PUBLIC_PORT`) must reach the AP host where
+**AP host** (ap-public only): UDP `AP_PUBLIC_PORT` (default `31820`) must reach the AP host where
 you are (a public IPv4 on its uplink, or a port-forward on that network's router). Keep
 `AP_PUBLIC_ENDPOINT` pointing at it — a DDNS hostname is easiest, since it changes as you travel.
+While ap-public is enabled, that port is published on the AP host (even when another mode is
+active), so it must be free there; and the exit keeps dialling `AP_PUBLIC_ENDPOINT`, so leave
+ap-public out of `MODES_ENABLED` (and redeploy the exit) when you don't need it.
 
 **AP host:** a Wi-Fi card that can run an access point (e.g. the built-in Raspberry Pi 4 card; see the
 [tested cards](DESIGN.md#hotspot-card-selection)). The AP host's own internet uplink can be Ethernet
@@ -275,7 +279,7 @@ settings) so they can pull without `docker login`.
 | Symptom | Look at |
 |---|---|
 | `waiting for the hotspot card` in the logs | `docker logs doormat-phy`; check `AP_MATCH` against step 2 |
-| no handshake | VPS provider firewall / `VPS_ENDPOINT` / ports; `docker exec doormat doormat status` on each side |
+| no handshake | vps: VPS provider firewall / `VPS_ENDPOINT` / ports. exit-public: the exit's router port-forward. ap-public: UDP `AP_PUBLIC_PORT` reaching the AP host, `AP_PUBLIC_ENDPOINT` (DDNS) current. `docker exec doormat doormat status` on each side |
 | hotspot `ENABLED` but phones can't see it | channel not allowed in your country (step 3), or the card won't beacon under `AP_COUNTRY` — try another channel, country or card |
 | `Hardware does not support configured channel` | the card can't run an AP on that channel/band (some dongles can't do a 5 GHz AP at all) |
 | connected, but pages hang half-loaded | lower `WG_MTU` (e.g. `1280`) and redeploy all bundles |

@@ -11,15 +11,15 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 
 # =============================================================== modes
 #MODES_ENABLED="vps"                    # any of: vps exit-public ap-public (space-separated)
-#MODE="vps"                             # tunnel the AP host starts with
+#MODE=""                                # tunnel the AP host starts with; empty = first enabled mode
 # exit-public: the exit node (e.g. home) has a public IPv4; the AP host dials it
 #EXIT_PUBLIC_ENDPOINT=""                # exit node public IP/name (required if enabled)
 #EXIT_PUBLIC_PORT=51820                 # UDP port on the exit node (listen + published)
 #EXIT_PUBLIC_ENDPOINT_PORT=51820        # router's forwarded port the AP host dials (if different)
 # ap-public: the AP host has a public IPv4 where it is; the exit node dials it
 #AP_PUBLIC_ENDPOINT=""                  # AP host public IP/name, e.g. a DDNS name (required if enabled)
-#AP_PUBLIC_PORT=51820                   # UDP port on the AP host (listen + published)
-#AP_PUBLIC_ENDPOINT_PORT=51820          # forwarded port the exit dials (if different)
+#AP_PUBLIC_PORT=31820                   # UDP port on the AP host (listen + published while enabled)
+#AP_PUBLIC_ENDPOINT_PORT=31820          # forwarded port the exit dials (if different)
 
 # =============================================================== hotspot (AP host)
 #AP_SSID="doormat"
