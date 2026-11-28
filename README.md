@@ -283,7 +283,7 @@ settings) so they can pull without `docker login`.
 | `waiting for the hotspot card` in the logs | `docker logs doormat-phy`; check `AP_MATCH` against step 2 |
 | no handshake | vps: VPS provider firewall / `VPS_ENDPOINT` / ports. exit-public: the exit's router port-forward. ap-public: UDP `AP_PUBLIC_PORT` reaching the AP host, `AP_PUBLIC_ENDPOINT` (DDNS) current. `docker exec doormat doormat status` on each side |
 | hotspot `ENABLED` but phones can't see it | channel not allowed in your country (step 3), or the card won't beacon under `AP_COUNTRY` — try another channel, country or card |
-| `not allowed for AP mode … NO-IR`, or the log says the regulatory domain is `00` | install `wireless-regdb` on the AP host, then `docker compose down && docker compose up -d` |
+| `not allowed for AP mode … NO-IR`, or the log says the regulatory domain is `00` | install `wireless-regdb` on the AP host, then `docker compose down && docker compose up -d` (doormat reloads the database itself; no reboot needed) |
 | `Hardware does not support configured channel` | the card can't run an AP on that channel/band (some dongles can't do a 5 GHz AP at all) |
 | connected, but pages hang half-loaded | lower `WG_MTU` (e.g. `1280`) and redeploy all bundles |
 | hotspot visible, phone gets no IP address | `docker compose -p doormat logs doormat` (dnsmasq lines) |

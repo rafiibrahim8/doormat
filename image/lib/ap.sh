@@ -265,6 +265,9 @@ pid_alive() { [[ -r $1 ]] && kill -0 "$(<"$1")" 2>/dev/null; }
 # explicitly every time (00 also undoes a country left behind by an earlier run).
 set_regdomain() {
   local now
+  # Reload the kernel's regulatory database first: if regulatory.db was missing at boot and has
+  # since been installed (wireless-regdb), the kernel otherwise keeps the cached failure.
+  iw reg reload 2>/dev/null || true
   iw reg set "$AP_COUNTRY" 2>/dev/null || log "could not set regulatory domain $AP_COUNTRY"
   sleep 1
   now=$(iw reg get 2>/dev/null | awk '/^country/{sub(":","",$2); print $2; exit}')
