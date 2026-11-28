@@ -264,10 +264,16 @@ pid_alive() { [[ -r $1 ]] && kill -0 "$(<"$1")" 2>/dev/null; }
 # The regulatory domain is kernel-wide and survives container restarts, so set it
 # explicitly every time (00 also undoes a country left behind by an earlier run).
 set_regdomain() {
-  if iw reg set "$AP_COUNTRY" 2>/dev/null; then
-    debug "regulatory domain set to $AP_COUNTRY"
+  local now
+  iw reg set "$AP_COUNTRY" 2>/dev/null || log "could not set regulatory domain $AP_COUNTRY"
+  sleep 1
+  now=$(iw reg get 2>/dev/null | awk '/^country/{sub(":","",$2); print $2; exit}')
+  if [[ $now != "$AP_COUNTRY" ]]; then
+    # Usually the AP host lacks the kernel's regulatory database (/lib/firmware/regulatory.db,
+    # package wireless-regdb); the kernel then stays on 00, which forbids e.g. 5 GHz AP mode.
+    log "regulatory domain is '${now:-?}', not '$AP_COUNTRY': install wireless-regdb (regulatory.db) on the AP host, then restart doormat"
   else
-    log "could not set regulatory domain $AP_COUNTRY"
+    debug "regulatory domain set to $AP_COUNTRY"
   fi
 }
 

@@ -102,7 +102,9 @@ While ap-public is enabled, that port is published on the AP host (even when ano
 active), so it must be free there; and the exit keeps dialling `AP_PUBLIC_ENDPOINT`, so leave
 ap-public out of `MODES_ENABLED` (and redeploy the exit) when you don't need it.
 
-**AP host:** a Wi-Fi card that can run an access point (e.g. the built-in Raspberry Pi 4 card; see the
+**AP host:** the kernel's wireless regulatory database (`/lib/firmware/regulatory.db`, package
+`wireless-regdb` on most distros) — without it the country can't be set, the kernel stays on
+world rules (`00`) and e.g. a 5 GHz hotspot is refused. Also a Wi-Fi card that can run an access point (e.g. the built-in Raspberry Pi 4 card; see the
 [tested cards](DESIGN.md#hotspot-card-selection)). The AP host's own internet uplink can be Ethernet
 or a second Wi-Fi card — whatever the AP host's default route is.
 
@@ -281,6 +283,7 @@ settings) so they can pull without `docker login`.
 | `waiting for the hotspot card` in the logs | `docker logs doormat-phy`; check `AP_MATCH` against step 2 |
 | no handshake | vps: VPS provider firewall / `VPS_ENDPOINT` / ports. exit-public: the exit's router port-forward. ap-public: UDP `AP_PUBLIC_PORT` reaching the AP host, `AP_PUBLIC_ENDPOINT` (DDNS) current. `docker exec doormat doormat status` on each side |
 | hotspot `ENABLED` but phones can't see it | channel not allowed in your country (step 3), or the card won't beacon under `AP_COUNTRY` — try another channel, country or card |
+| `not allowed for AP mode … NO-IR`, or the log says the regulatory domain is `00` | install `wireless-regdb` on the AP host, then `docker compose down && docker compose up -d` |
 | `Hardware does not support configured channel` | the card can't run an AP on that channel/band (some dongles can't do a 5 GHz AP at all) |
 | connected, but pages hang half-loaded | lower `WG_MTU` (e.g. `1280`) and redeploy all bundles |
 | hotspot visible, phone gets no IP address | `docker compose -p doormat logs doormat` (dnsmasq lines) |
