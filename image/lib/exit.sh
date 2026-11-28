@@ -1,18 +1,21 @@
 # shellcheck shell=bash
 # Exit role: terminates the tunnel(s) and NATs AP-host traffic out to the internet.
-#   vps mode    -> WireGuard client to the VPS hub (dials out, keepalive)
-#   direct mode -> WireGuard server, the AP host dials in
+#   vps         -> WireGuard client to the VPS hub (dials out, keepalive)
+#   exit-public -> WireGuard server, the AP host dials in
+#   ap-public   -> WireGuard client, dials the AP host (keepalive)
 
 exit_ifaces() {
   local l=()
   mode_enabled vps && l+=("$VPS_WG_IF")
-  mode_enabled direct && l+=("$DIRECT_WG_IF")
+  mode_enabled exit-public && l+=("$EXIT_PUBLIC_WG_IF")
+  mode_enabled ap-public && l+=("$AP_PUBLIC_WG_IF")
   echo "${l[@]}"
 }
 exit_subnets() {
   local l=()
   mode_enabled vps && l+=("$VPS_SUBNET")
-  mode_enabled direct && l+=("$DIRECT_SUBNET")
+  mode_enabled exit-public && l+=("$EXIT_PUBLIC_SUBNET")
+  mode_enabled ap-public && l+=("$AP_PUBLIC_SUBNET")
   echo "${l[@]}"
 }
 
@@ -49,8 +52,12 @@ exit_setup() {
     wg_up "$VPS_WG_IF" "$(host_cidr "$VPS_SUBNET" "$VPS_EXIT_ID")" || rc=1
     wg_maintain_endpoint "$VPS_WG_IF"
   fi
-  if mode_enabled direct; then
-    wg_up "$DIRECT_WG_IF" "$(host_cidr "$DIRECT_SUBNET" "$DIRECT_EXIT_ID")" || rc=1
+  if mode_enabled exit-public; then
+    wg_up "$EXIT_PUBLIC_WG_IF" "$(host_cidr "$EXIT_PUBLIC_SUBNET" "$EXIT_PUBLIC_EXIT_ID")" || rc=1
+  fi
+  if mode_enabled ap-public; then
+    wg_up "$AP_PUBLIC_WG_IF" "$(host_cidr "$AP_PUBLIC_SUBNET" "$AP_PUBLIC_EXIT_ID")" || rc=1
+    wg_maintain_endpoint "$AP_PUBLIC_WG_IF"   # re-resolve AP_PUBLIC_ENDPOINT (DDNS) when stale
   fi
   return $rc
 }

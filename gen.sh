@@ -81,7 +81,7 @@ check_id() {  # check_id SUBNET_VAR ID_VAR
   is_int "${!i}" && (( ${!i} >= 1 && ${!i} < $(subnet_size "${!s}") - 1 )) || err "$i must be a host number inside $s (got '${!i}')"
 }
 
-for m in $MODES_ENABLED; do [[ $m == vps || $m == direct ]] || err "MODES_ENABLED: unknown mode '$m' (vps, direct)"; done
+for m in $MODES_ENABLED; do [[ $m =~ ^(vps|exit-public|ap-public)$ ]] || err "MODES_ENABLED: unknown mode '$m' (vps, exit-public, ap-public)"; done
 [[ -n ${MODES_ENABLED// /} ]] || err "MODES_ENABLED is empty"
 mode_enabled "$MODE" || err "MODE '$MODE' is not in MODES_ENABLED ('$MODES_ENABLED')"
 
@@ -188,18 +188,31 @@ if mode_enabled vps; then
   [[ $VPS_HOST_ID != "$VPS_AP_ID" && $VPS_HOST_ID != "$VPS_EXIT_ID" && $VPS_AP_ID != "$VPS_EXIT_ID" ]] || err "VPS_*_ID values must be distinct"
   NETS+=("VPS_SUBNET")
 fi
-if mode_enabled direct; then
-  [[ -n $DIRECT_ENDPOINT ]] || err "DIRECT_ENDPOINT is required when direct mode is enabled"
-  check_endpoint DIRECT_ENDPOINT
-  check_int DIRECT_PORT 1 65535; check_int DIRECT_ENDPOINT_PORT 1 65535
-  check_cidr DIRECT_SUBNET; check_ifname DIRECT_WG_IF
-  check_id DIRECT_SUBNET DIRECT_EXIT_ID; check_id DIRECT_SUBNET DIRECT_AP_ID
-  [[ $DIRECT_EXIT_ID != "$DIRECT_AP_ID" ]] || err "DIRECT_*_ID values must be distinct"
-  NETS+=("DIRECT_SUBNET")
+if mode_enabled exit-public; then
+  [[ -n $EXIT_PUBLIC_ENDPOINT ]] || err "EXIT_PUBLIC_ENDPOINT is required when exit-public mode is enabled"
+  check_endpoint EXIT_PUBLIC_ENDPOINT
+  check_int EXIT_PUBLIC_PORT 1 65535; check_int EXIT_PUBLIC_ENDPOINT_PORT 1 65535
+  check_cidr EXIT_PUBLIC_SUBNET; check_ifname EXIT_PUBLIC_WG_IF
+  check_id EXIT_PUBLIC_SUBNET EXIT_PUBLIC_EXIT_ID; check_id EXIT_PUBLIC_SUBNET EXIT_PUBLIC_AP_ID
+  [[ $EXIT_PUBLIC_EXIT_ID != "$EXIT_PUBLIC_AP_ID" ]] || err "EXIT_PUBLIC_*_ID values must be distinct"
+  NETS+=("EXIT_PUBLIC_SUBNET")
 fi
-if mode_enabled vps && mode_enabled direct; then
-  [[ $VPS_WG_IF != "$DIRECT_WG_IF" ]] || err "VPS_WG_IF and DIRECT_WG_IF must differ"
+if mode_enabled ap-public; then
+  [[ -n $AP_PUBLIC_ENDPOINT ]] || err "AP_PUBLIC_ENDPOINT is required when ap-public mode is enabled (the AP host's public IP or hostname)"
+  check_endpoint AP_PUBLIC_ENDPOINT
+  check_int AP_PUBLIC_PORT 1 65535; check_int AP_PUBLIC_ENDPOINT_PORT 1 65535
+  check_cidr AP_PUBLIC_SUBNET; check_ifname AP_PUBLIC_WG_IF
+  check_id AP_PUBLIC_SUBNET AP_PUBLIC_AP_ID; check_id AP_PUBLIC_SUBNET AP_PUBLIC_EXIT_ID
+  [[ $AP_PUBLIC_AP_ID != "$AP_PUBLIC_EXIT_ID" ]] || err "AP_PUBLIC_*_ID values must be distinct"
+  NETS+=("AP_PUBLIC_SUBNET")
 fi
+# Tunnel interface names of enabled modes must be distinct.
+seen_ifs=" "
+for m in $MODES_ENABLED; do
+  case $m in vps) v=VPS_WG_IF ;; exit-public) v=EXIT_PUBLIC_WG_IF ;; ap-public) v=AP_PUBLIC_WG_IF ;; *) continue ;; esac
+  [[ $seen_ifs == *" ${!v} "* ]] && err "$v '${!v}' is used by another enabled mode; tunnel interface names must differ"
+  seen_ifs+="${!v} "
+done
 if [[ -n $DOCKER_SUBNET ]]; then check_cidr DOCKER_SUBNET; NETS+=("DOCKER_SUBNET"); fi
 
 for ((i=0; i<${#NETS[@]}; i++)); do
@@ -256,10 +269,11 @@ COMMON_VARS=(LOG_LEVEL MODES_ENABLED WG_IMPL WG_MTU WG_KEEPALIVE WATCHDOG_INTERV
 AP_VARS=(MODE AP_MATCH AP_SSID AP_PASSPHRASE AP_HIDDEN AP_COUNTRY AP_BAND AP_CHANNEL AP_WIDTH
          AP_CLIENT_ISOLATION AP_MAX_CLIENTS AP_HOSTAPD_EXTRA AP_SUBNET AP_ADDRESS DHCP_RANGE DHCP_LEASE
          CLIENT_DNS FORCE_DNS KILL_SWITCH IP_CHECK_URL RT_TABLE
-         VPS_WG_IF VPS_SUBNET VPS_AP_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_AP_ID)
+         VPS_WG_IF VPS_SUBNET VPS_AP_ID EXIT_PUBLIC_WG_IF EXIT_PUBLIC_SUBNET EXIT_PUBLIC_AP_ID
+         AP_PUBLIC_WG_IF AP_PUBLIC_SUBNET AP_PUBLIC_AP_ID AP_PUBLIC_PORT)
 VPS_VARS=(VPS_WG_IF VPS_SUBNET VPS_HOST_ID VPS_RT_TABLE VPS_PORT)
-EXIT_VARS=(VPS_WG_IF VPS_SUBNET VPS_EXIT_ID DIRECT_WG_IF DIRECT_SUBNET DIRECT_EXIT_ID DIRECT_PORT
-           EXIT_BLOCK_LAN EXIT_BLOCK_EXTRA)
+EXIT_VARS=(VPS_WG_IF VPS_SUBNET VPS_EXIT_ID EXIT_PUBLIC_WG_IF EXIT_PUBLIC_SUBNET EXIT_PUBLIC_EXIT_ID EXIT_PUBLIC_PORT
+           AP_PUBLIC_WG_IF AP_PUBLIC_SUBNET AP_PUBLIC_EXIT_ID EXIT_BLOCK_LAN EXIT_BLOCK_EXTRA)
 
 write_conf() {  # write_conf <file> <role> <vars...>
   local f=$1 role=$2 v; shift 2
@@ -356,22 +370,38 @@ Endpoint = $(endpoint "$VPS_ENDPOINT" "$VPS_ENDPOINT_PORT")
 PersistentKeepalive = $WG_KEEPALIVE
 EOF
   fi
-  if mode_enabled direct; then
-    cat >"$b/wireguard/$DIRECT_WG_IF.conf" <<EOF
+  if mode_enabled exit-public; then
+    cat >"$b/wireguard/$EXIT_PUBLIC_WG_IF.conf" <<EOF
 [Interface]
 PrivateKey = $(priv ap)
 
 [Peer]
-# exit node (direct)
+# exit node (exit-public: the AP host dials the exit)
 PublicKey = $(pub exit)
 AllowedIPs = 0.0.0.0/0
-Endpoint = $(endpoint "$DIRECT_ENDPOINT" "$DIRECT_ENDPOINT_PORT")
+Endpoint = $(endpoint "$EXIT_PUBLIC_ENDPOINT" "$EXIT_PUBLIC_ENDPOINT_PORT")
+PersistentKeepalive = $WG_KEEPALIVE
+EOF
+  fi
+  if mode_enabled ap-public; then
+    cat >"$b/wireguard/$AP_PUBLIC_WG_IF.conf" <<EOF
+[Interface]
+PrivateKey = $(priv ap)
+ListenPort = $AP_PUBLIC_PORT
+
+[Peer]
+# exit node (ap-public: the exit dials the AP host; it owns everything else)
+PublicKey = $(pub exit)
+AllowedIPs = 0.0.0.0/0
 PersistentKeepalive = $WG_KEEPALIVE
 EOF
   fi
   {
     compose_header
     compose_main_service ap
+    if mode_enabled ap-public; then
+      printf '    ports:\n      - "%s:%s/udp"\n' "$AP_PUBLIC_PORT" "$AP_PUBLIC_PORT"
+    fi
     echo "    networks: [doormat]"
     cat <<EOF
 
@@ -459,23 +489,36 @@ Endpoint = $(endpoint "$VPS_ENDPOINT" "$VPS_ENDPOINT_PORT")
 PersistentKeepalive = $WG_KEEPALIVE
 EOF
   fi
-  if mode_enabled direct; then
-    cat >"$b/wireguard/$DIRECT_WG_IF.conf" <<EOF
+  if mode_enabled exit-public; then
+    cat >"$b/wireguard/$EXIT_PUBLIC_WG_IF.conf" <<EOF
 [Interface]
 PrivateKey = $(priv exit)
-ListenPort = $DIRECT_PORT
+ListenPort = $EXIT_PUBLIC_PORT
 
 [Peer]
 # AP host (hotspot)
 PublicKey = $(pub ap)
-AllowedIPs = $(host_ip "$DIRECT_SUBNET" "$DIRECT_AP_ID")/32
+AllowedIPs = $(host_ip "$EXIT_PUBLIC_SUBNET" "$EXIT_PUBLIC_AP_ID")/32
+EOF
+  fi
+  if mode_enabled ap-public; then
+    cat >"$b/wireguard/$AP_PUBLIC_WG_IF.conf" <<EOF
+[Interface]
+PrivateKey = $(priv exit)
+
+[Peer]
+# AP host (ap-public: the exit dials it)
+PublicKey = $(pub ap)
+AllowedIPs = $AP_PUBLIC_SUBNET
+Endpoint = $(endpoint "$AP_PUBLIC_ENDPOINT" "$AP_PUBLIC_ENDPOINT_PORT")
+PersistentKeepalive = $WG_KEEPALIVE
 EOF
   fi
   {
     compose_header
     compose_main_service exit
-    if mode_enabled direct; then
-      printf '    ports:\n      - "%s:%s/udp"\n' "$DIRECT_PORT" "$DIRECT_PORT"
+    if mode_enabled exit-public; then
+      printf '    ports:\n      - "%s:%s/udp"\n' "$EXIT_PUBLIC_PORT" "$EXIT_PUBLIC_PORT"
     fi
   } >"$b/compose.yml"
 }
@@ -495,6 +538,7 @@ Deploy (copy each bundle, then start it; VPS first, then exit, then the AP host)
   ssh <host> 'cd doormat && docker compose up -d'
 EOF
 mode_enabled vps && echo "  VPS: allow UDP $VPS_PORT in the provider firewall."
-mode_enabled direct && echo "  Exit (direct): forward UDP $DIRECT_ENDPOINT_PORT on the router to the exit host's $DIRECT_PORT."
+mode_enabled exit-public && echo "  Exit (exit-public): forward UDP $EXIT_PUBLIC_ENDPOINT_PORT on its router to the exit host's $EXIT_PUBLIC_PORT."
+mode_enabled ap-public && echo "  AP host (ap-public): UDP $AP_PUBLIC_ENDPOINT_PORT must reach the AP host's $AP_PUBLIC_PORT where you are; keep AP_PUBLIC_ENDPOINT current (DDNS name or edit + redeploy exit)."
 if (( ${#WARNINGS[@]} )); then printf 'warning: %s\n' "${WARNINGS[@]}"; fi
 exit 0

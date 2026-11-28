@@ -9,7 +9,7 @@ blocked.
 
 ```
 Phone ─Wi-Fi─► AP host [doormat] ══WireGuard══► VPS hub ══► exit node ─► internet (exit node's IP)
-                                 └═════════ direct mode: exit node has a public IPv4 ═════════┘
+                                 └═══ or directly, whichever side has a public IPv4 ═══┘
 ```
 
 Everything runs in Docker; nothing on any host is changed outside the bundle directory (the
@@ -29,8 +29,9 @@ connect the AP host to the local network and join its hotspot from your phone:
   tunnel endpoint's name, if you use a hostname), and if the tunnel drops the phone gets no
   internet rather than leaking onto the local network.
 
-If your home connection has a public IPv4, the AP host connects to it directly (`direct` mode);
-if it's behind CGNAT, a small VPS relays between them (`vps` mode). The exit node doesn't have to
+If your home connection has a public IPv4, the AP host connects to it directly (`exit-public`);
+if the place you're staying gives the AP host a public IPv4 but home doesn't, home connects to
+the AP host instead (`ap-public`); if neither has one, a small VPS relays between them (`vps`). The exit node doesn't have to
 be at home — any Linux box with Docker works (a friend's place, an office, a server).
 
 ## Contents
@@ -58,10 +59,13 @@ Pick a mode:
 
 | Mode | Use when | Needs |
 |---|---|---|
-| `vps` (default) | the exit node is behind CGNAT or you can't port-forward | a small VPS with a public IP and one open UDP port |
-| `direct` | the exit node has a public IPv4 | a UDP port-forward on the exit node's router |
+| `vps` (default) | neither side has a public IPv4 (e.g. home behind CGNAT) | a small VPS with a public IP and one open UDP port |
+| `exit-public` | the exit node (home) has a public IPv4 | a UDP port-forward on the exit node's router |
+| `ap-public` | the AP host has a public IPv4 where you are, home doesn't | inbound UDP to the AP host there; the exit dials `AP_PUBLIC_ENDPOINT` (an IP, or a DDNS name you keep updated) |
 
-Both can be enabled and switched at runtime (`MODES_ENABLED="vps direct"`).
+Any combination can be enabled and switched at runtime, e.g.
+`MODES_ENABLED="vps exit-public ap-public"` and `doormat use ap-public`. The traffic always
+leaves from the exit node; the modes only differ in which side accepts the connection.
 
 ## Roles
 
@@ -70,11 +74,11 @@ generated `compose.yml` — you never set it yourself.
 
 | Role | Host / container | What it does |
 |---|---|---|
-| `ap` | AP host / `doormat` | The hotspot. Runs in its own network namespace: waits for the Wi-Fi card, loads the firewall (anti-spoofing, kill switch, forced DNS, IPv6 block), sets up policy routing so hotspot traffic can only go into the tunnel, brings up the WireGuard client (`dm-vps` / `dm-direct`), then starts DHCP (dnsmasq) and the access point (hostapd). A watchdog restarts the tunnel/daemons and re-resolves the endpoint. Provides the `doormat status / clients / use` CLI. |
+| `ap` | AP host / `doormat` | The hotspot. Runs in its own network namespace: waits for the Wi-Fi card, loads the firewall (anti-spoofing, kill switch, forced DNS, IPv6 block), sets up policy routing so hotspot traffic can only go into the tunnel, brings up the WireGuard tunnel for the active mode (`dm-vps`, `dm-exit-pub` or `dm-ap-pub`; in ap-public it listens for the exit), then starts DHCP (dnsmasq) and the access point (hostapd). A watchdog restarts the tunnel/daemons and re-resolves the endpoint. Provides the `doormat status / clients / use` CLI. |
 | `phy` | AP host / `doormat-phy` | Small helper on the host network that shares doormat's process namespace. Finds the card matching `AP_MATCH` on the host, resets it if it was left in AP mode, moves it **once** into doormat's network namespace, then idles. Restarts together with doormat. |
 | `reset` | AP host / `doormat-reset` (one-shot, `docker compose run --rm doormat-reset`) | Only for recovery: if a crash left the Wi-Fi card on the host in AP mode, puts it back to normal client mode. |
 | `vps` | VPS / `doormat` | WireGuard hub (vps mode). Receives the AP host's tunnel and hands its traffic to the exit node's tunnel, and replies back. No NAT: nothing ever leaves to the internet from the VPS. Firewall: only tunnel ↔ tunnel forwarding. |
-| `exit` | exit node / `doormat` | Ends the tunnel(s) — dials the VPS in vps mode, listens for the AP host in direct mode — and NATs the AP host's traffic out to the internet, so it appears to come from the exit node. Blocks tunnel clients from the exit node's LAN (`EXIT_BLOCK_LAN`). |
+| `exit` | exit node / `doormat` | Ends the tunnel(s) — dials the VPS (vps), listens for the AP host (exit-public) or dials the AP host (ap-public) — and NATs the AP host's traffic out to the internet, so it appears to come from the exit node. Blocks tunnel clients from the exit node's LAN (`EXIT_BLOCK_LAN`). |
 
 ## Deploy step by step
 
@@ -87,8 +91,12 @@ kernel WireGuard (any current distro).
 **VPS** (vps mode): allow UDP `51820` (or your `VPS_PORT`) in the provider's firewall /
 security group. A host firewall such as ufw needs no change — Docker-published ports bypass it.
 
-**Exit node** (direct mode only): forward UDP `51820` (or your `DIRECT_PORT`) on its router to
-the exit node. In vps mode the exit node needs nothing inbound.
+**Exit node** (exit-public only): forward UDP `51820` (or your `EXIT_PUBLIC_PORT`) on its router
+to the exit node. In vps and ap-public modes the exit node needs nothing inbound.
+
+**AP host** (ap-public only): UDP `51820` (or your `AP_PUBLIC_PORT`) must reach the AP host where
+you are (a public IPv4 on its uplink, or a port-forward on that network's router). Keep
+`AP_PUBLIC_ENDPOINT` pointing at it — a DDNS hostname is easiest, since it changes as you travel.
 
 **AP host:** a Wi-Fi card that can run an access point (e.g. the built-in Raspberry Pi 4 card; see the
 [tested cards](DESIGN.md#hotspot-card-selection)). The AP host's own internet uplink can be Ethernet
@@ -126,8 +134,9 @@ default. The ones you usually set:
 AP_MATCH="driver=brcmfmac"             # required: the hotspot card from step 2
 AP_PASSPHRASE="a-long-wifi-password"   # required
 VPS_ENDPOINT="203.0.113.10"            # required in vps mode: VPS public IP or hostname
-#DIRECT_ENDPOINT="198.51.100.7"        # required if direct mode is enabled
-#MODES_ENABLED="vps"                   # or "direct", or "vps direct"
+#EXIT_PUBLIC_ENDPOINT="198.51.100.7"   # required if exit-public is enabled
+#AP_PUBLIC_ENDPOINT="ap.example.net"   # required if ap-public is enabled
+#MODES_ENABLED="vps"                   # any of: vps exit-public ap-public
 AP_SSID="doormat"
 AP_COUNTRY="US"                        # regulatory domain; see "Choosing a channel" below
 AP_BAND="5"                            # 2.4 | 5
@@ -207,7 +216,7 @@ cd ~/doormat && docker compose up -d          # hotspot on
 docker compose -p doormat down                # hotspot off; the Wi-Fi card returns to the host
 docker exec doormat doormat status            # mode, handshake, exit IP, clients, kill-switch drops
 docker exec doormat doormat clients           # connected devices
-docker exec doormat doormat use direct        # switch tunnel (vps | direct); hotspot keeps running
+docker exec doormat doormat use ap-public     # switch tunnel (vps | exit-public | ap-public)
 docker compose -p doormat logs -f             # logs
 ```
 
@@ -257,7 +266,7 @@ settings) so they can pull without `docker login`.
 - **No captive-portal support.** The AP host's uplink must already have working internet; hotel
   networks with a login page won't work. Any path around the tunnel would weaken the kill switch.
 - In vps mode the VPS can see the same traffic metadata as the exit node (it re-encrypts
-  between the two). Use a VPS you trust, or direct mode.
+  between the two). Use a VPS you trust, or `exit-public` / `ap-public`.
 - 5 GHz hotspots need a card that allows AP mode on 5 GHz and a channel your phone's country
   allows (step 3).
 

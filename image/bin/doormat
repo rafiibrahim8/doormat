@@ -18,7 +18,7 @@ usage() {
 usage: doormat <command>
   status            mode, tunnel, exit IP, hotspot, kill-switch counter
   clients           devices connected to the hotspot
-  use <vps|direct>  switch tunnel (hotspot keeps running)
+  use <mode>        switch tunnel: vps | exit-public | ap-public (hotspot keeps running)
   health            exit 0 if hotspot is up and the tunnel has a fresh handshake
 EOF
     ;;

@@ -10,11 +10,16 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 #VPS_ENDPOINT_PORT=51820                # only if the provider maps a different outside port
 
 # =============================================================== modes
-#MODES_ENABLED="vps"                    # "vps", "direct" or "vps direct"
+#MODES_ENABLED="vps"                    # any of: vps exit-public ap-public (space-separated)
 #MODE="vps"                             # tunnel the AP host starts with
-#DIRECT_ENDPOINT=""                     # exit node public IP/name (required if direct enabled)
-#DIRECT_PORT=51820                      # UDP port on the exit node (listen + published)
-#DIRECT_ENDPOINT_PORT=51820             # router's forwarded port the AP host dials (if different)
+# exit-public: the exit node (e.g. home) has a public IPv4; the AP host dials it
+#EXIT_PUBLIC_ENDPOINT=""                # exit node public IP/name (required if enabled)
+#EXIT_PUBLIC_PORT=51820                 # UDP port on the exit node (listen + published)
+#EXIT_PUBLIC_ENDPOINT_PORT=51820        # router's forwarded port the AP host dials (if different)
+# ap-public: the AP host has a public IPv4 where it is; the exit node dials it
+#AP_PUBLIC_ENDPOINT=""                  # AP host public IP/name, e.g. a DDNS name (required if enabled)
+#AP_PUBLIC_PORT=51820                   # UDP port on the AP host (listen + published)
+#AP_PUBLIC_ENDPOINT_PORT=51820          # forwarded port the exit dials (if different)
 
 # =============================================================== hotspot (AP host)
 #AP_SSID="doormat"
@@ -51,11 +56,17 @@ VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
 #VPS_EXIT_ID=3
 #VPS_RT_TABLE=200
 
-# direct mode
-#DIRECT_WG_IF="dm-direct"
-#DIRECT_SUBNET="10.66.1.0/24"
-#DIRECT_EXIT_ID=1
-#DIRECT_AP_ID=2
+# exit-public mode
+#EXIT_PUBLIC_WG_IF="dm-exit-pub"
+#EXIT_PUBLIC_SUBNET="10.66.1.0/24"
+#EXIT_PUBLIC_EXIT_ID=1
+#EXIT_PUBLIC_AP_ID=2
+
+# ap-public mode
+#AP_PUBLIC_WG_IF="dm-ap-pub"
+#AP_PUBLIC_SUBNET="10.66.3.0/24"
+#AP_PUBLIC_AP_ID=1
+#AP_PUBLIC_EXIT_ID=2
 
 # =============================================================== exit node
 #EXIT_BLOCK_LAN=true                    # tunnel clients can't reach the exit's private networks

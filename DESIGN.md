@@ -21,19 +21,28 @@ app refuses to work over a VPN — it only sees an ordinary Wi-Fi network.
 ## Topology
 
 ```
-                         ┌─────────────────── vps mode ───────────────────┐
-Phone ─Wi-Fi─► [doormat] ╡ dm-vps ══► VPS hub ══► exit node ─► internet   │  (exit node's IP)
-                  │      └────────────────────────────────────────────────┘
-                  │      ┌────────────────── direct mode ─────────────────┐
-                  │      │ dm-direct ══► exit node (public IPv4) ─► internet
-                  │      └────────────────────────────────────────────────┘
+                         ┌─────────────────── vps ─────────────────────────────┐
+Phone ─Wi-Fi─► [doormat] ╡ dm-vps ══► VPS hub ◄══ exit node ─► internet           │
+                  │      └────────────────────────────────────────────────────┘
+                  │      ┌─────────────────── exit-public ─────────────────────┐
+                  │      │ dm-exit-pub ══► exit node (public IPv4) ─► internet  │  (traffic leaves
+                  │      └────────────────────────────────────────────────────┘   from the exit
+                  │      ┌─────────────────── ap-public ───────────────────────┐   node's IP)
+                  │      │ dm-ap-pub ◄══ exit node dials in ─► internet          │
+                  │      └────────────────────────────────────────────────────┘
                   └─ container eth0 → Docker NAT → AP host's uplink (Ethernet, Wi-Fi, …)
 ```
 
-| Mode | AP host dials | Exit node needs | Use when |
-|---|---|---|---|
-| `vps` | VPS hub | nothing inbound (dials out to the VPS) | the exit node is behind CGNAT / no port-forward |
-| `direct` | exit node | public IPv4 + UDP port-forward | the exit node has a public IP |
+| Mode | Who listens | Who dials | Needs | Use when |
+|---|---|---|---|---|
+| `vps` | VPS hub | AP host and exit | a VPS with one open UDP port | neither side has a public IPv4 (CGNAT) |
+| `exit-public` | exit node | AP host | public IPv4 + UDP port-forward at the exit | the exit (e.g. home) has a public IPv4 |
+| `ap-public` | AP host | exit node | public IPv4 + inbound UDP at the AP host's location | the AP host has a public IPv4 where it is, home doesn't |
+
+The traffic direction is the same in every mode (hotspot → tunnel → exit → internet); the modes
+only differ in which side accepts the WireGuard connection. In `ap-public` the AP host's address
+changes as you travel: set `AP_PUBLIC_ENDPOINT` to a hostname you keep updated (e.g. DDNS) — the
+exit re-resolves it whenever the handshake goes stale — or edit it and redeploy the exit bundle.
 
 On/off is `docker compose up -d` / `down`. `MODE` is only the *initial* tunnel: after
 `doormat use <mode>` the choice is saved in `state/mode` (kept across redeploys) and wins over
@@ -52,7 +61,7 @@ AP host: uplink, other containers ── unchanged
  ├─ doormat       own netns, bridge network, caps NET_ADMIN + NET_RAW
  │   ├─ <hotspot card>   hostapd + dnsmasq (DHCP only)
  │   ├─ routing, kill switch, DNS force, NAT   (all inside this netns)
- │   ├─ dm-vps / dm-direct   WireGuard client
+ │   ├─ dm-vps / dm-exit-pub / dm-ap-pub   WireGuard (client; server in ap-public)
  │   └─ eth0 → Docker bridge → host   (the host only sees a container sending UDP)
  └─ doormat-phy   helper: moves the hotspot card into doormat's netns
 ```
@@ -101,7 +110,8 @@ runtime. Cards tested:
   direction and VHT centre automatically; `gen.sh` rejects impossible combinations and warns
   on DFS channels (52–144).
 - **dnsmasq** — DHCP only (its DNS server is disabled). Hands out `CLIENT_DNS`.
-- **WireGuard client** `dm-vps` / `dm-direct` without routes of its own. `WG_IMPL=kernel`
+- **WireGuard** `dm-vps` / `dm-exit-pub` (client) or `dm-ap-pub` (server, publishes
+  `AP_PUBLIC_PORT`), without routes of its own. `WG_IMPL=kernel`
   (default) or `userspace` (wireguard-go; uses the `-userspace` image variant and maps
   `/dev/net/tun`). The endpoint is applied separately from the interface (DNS failure never
   prevents the interface from existing) and resolved without wg's internal retries, under a
@@ -172,7 +182,10 @@ sysctls `ip_forward=1`, `rp_filter=2`.
 One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
 - `vps` mode: WireGuard client to the VPS with `PersistentKeepalive`. No published ports, no
   router changes.
-- `direct` mode: WireGuard server, published UDP `DIRECT_PORT` (router port-forward needed).
+- `exit-public` mode: WireGuard server, published UDP `EXIT_PUBLIC_PORT` (router port-forward
+  needed).
+- `ap-public` mode: WireGuard client that dials `AP_PUBLIC_ENDPOINT` with `PersistentKeepalive`
+  (re-resolved when the handshake is stale). No published ports, no router changes.
 - Masquerades the tunnel subnets out of the container → Docker NAT → internet.
 - `EXIT_BLOCK_LAN` (default on): tunnel clients cannot reach private, loopback, link-local,
   CGNAT, benchmarking or multicast ranges — i.e. the exit host's LAN. `EXIT_BLOCK_EXTRA` adds
@@ -181,7 +194,7 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
 - Trust: the exit node's network sees your traffic metadata and anything not TLS-encrypted,
   and your traffic leaves under its IP. **In vps mode the VPS sees the same**: it decrypts the
   AP host's packets and re-encrypts them to the exit (DNS queries to `CLIENT_DNS`, TLS SNI, IPs).
-  Use a VPS you trust, or direct mode.
+  Use a VPS you trust, or `exit-public` / `ap-public`.
 
 ## Addressing (all configurable)
 
@@ -189,7 +202,8 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
 |---|---|---|
 | Hotspot | `10.77.0.0/24` | AP host `.1`, DHCP `.50–.150` |
 | vps tunnel | `10.66.2.0/24` | VPS `.1`, AP host `.2`, exit `.3` |
-| direct tunnel | `10.66.1.0/24` | exit `.1`, AP host `.2` |
+| exit-public tunnel | `10.66.1.0/24` | exit `.1`, AP host `.2` |
+| ap-public tunnel | `10.66.3.0/24` | AP host `.1`, exit `.2` |
 | doormat Docker network (AP host) | Docker picks, or `DOCKER_SUBNET` | |
 
 `WG_MTU` 1380 by default: fits a 1500-byte path with headroom for PPPoE, IPv6 underlays and
@@ -200,7 +214,8 @@ the smaller MTUs common on hotel/mobile links. MSS is clamped to match.
 A single `doormat.conf` (shell `KEY=value`) is read by `gen.sh`; `image/lib/defaults.sh` holds
 every default and is shared by `gen.sh` and the containers. `doormat.conf.example` lists every
 key. Required: `AP_MATCH` (the hotspot card; no default, since the AP host can be any
-hardware), `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps mode) / `DIRECT_ENDPOINT` (direct mode).
+hardware), `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps), `EXIT_PUBLIC_ENDPOINT` (exit-public) or `AP_PUBLIC_ENDPOINT`
+(ap-public) for each enabled mode.
 
 `gen.sh` validates before writing anything:
 - required keys per enabled mode; booleans; integer ranges (no leading zeros — bash would read
@@ -258,7 +273,7 @@ docker compose -p doormat down                # off; card returns to the host
 docker compose -p doormat logs -f
 docker exec doormat doormat status            # mode, handshake, exit IP, clients, kill-switch drops
 docker exec doormat doormat clients
-docker exec doormat doormat use <vps|direct>  # switch tunnel without restarting the hotspot
+docker exec doormat doormat use <mode>        # vps | exit-public | ap-public; hotspot keeps running
 docker compose run --rm doormat-reset         # only after a crash that never recovered
 ```
 

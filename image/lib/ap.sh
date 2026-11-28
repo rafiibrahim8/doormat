@@ -20,14 +20,16 @@ current_mode() {
 tun_for() {
   case $1 in
     vps)    echo "$VPS_WG_IF" ;;
-    direct) echo "$DIRECT_WG_IF" ;;
+    exit-public) echo "$EXIT_PUBLIC_WG_IF" ;;
+    ap-public)   echo "$AP_PUBLIC_WG_IF" ;;
     *) die "unknown mode '$1'" ;;
   esac
 }
 tun_addr_for() {
   case $1 in
     vps)    host_cidr "$VPS_SUBNET" "$VPS_AP_ID" ;;
-    direct) host_cidr "$DIRECT_SUBNET" "$DIRECT_AP_ID" ;;
+    exit-public) host_cidr "$EXIT_PUBLIC_SUBNET" "$EXIT_PUBLIC_AP_ID" ;;
+    ap-public)   host_cidr "$AP_PUBLIC_SUBNET" "$AP_PUBLIC_AP_ID" ;;
   esac
 }
 
@@ -153,7 +155,7 @@ ensure_tun_route() {
 switch_tunnel() {
   local mode=$1 ap=$2 tun m
   tun=$(tun_for "$mode")
-  for m in vps direct; do
+  for m in vps exit-public ap-public; do
     mode_enabled "$m" || continue
     [[ $m == "$mode" ]] || wg_down "$(tun_for "$m")"
   done
@@ -353,7 +355,7 @@ ap_main() {
     pid_alive "$DNSMASQ_PID" && kill "$(<"$DNSMASQ_PID")" 2>/dev/null
     sleep 1
     release_ap_if "$AP_IF"
-    local m; for m in vps direct; do mode_enabled "$m" && wg_down "$(tun_for "$m")"; done
+    local m; for m in vps exit-public ap-public; do mode_enabled "$m" && wg_down "$(tun_for "$m")"; done
     log "card $AP_IF released (managed, down)"
     exit 0
   }

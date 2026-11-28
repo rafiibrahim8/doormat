@@ -3,7 +3,7 @@
 # (and by the containers, as a safety net). Every key can be overridden.
 
 # --- general --------------------------------------------------------------
-: "${MODES_ENABLED:=vps}"            # space-separated: vps direct
+: "${MODES_ENABLED:=vps}"            # space-separated: vps exit-public ap-public
 : "${MODE:=vps}"                     # initial tunnel on the AP host (must be in MODES_ENABLED)
 : "${IMAGE_REPO=ghcr.io/rafiibrahim8/doormat}"   # published image; set to "" to build locally
 : "${IMAGE_VERSION:=}"               # image tag; empty = the repo's VERSION file (pinned)
@@ -59,14 +59,23 @@
 : "${VPS_AP_ID:=2}"
 : "${VPS_EXIT_ID:=3}"
 
-# direct mode
-: "${DIRECT_ENDPOINT:=}"             # required when direct enabled (exit node's public IP/name)
-: "${DIRECT_PORT:=51820}"            # UDP port the exit container listens on / publishes
-: "${DIRECT_ENDPOINT_PORT:=$DIRECT_PORT}"   # router's forwarded port
-: "${DIRECT_WG_IF:=dm-direct}"
-: "${DIRECT_SUBNET:=10.66.1.0/24}"
-: "${DIRECT_EXIT_ID:=1}"
-: "${DIRECT_AP_ID:=2}"
+# exit-public mode: the exit node has a public IPv4; the AP host dials it
+: "${EXIT_PUBLIC_ENDPOINT:=}"        # required when enabled: exit node's public IP or hostname
+: "${EXIT_PUBLIC_PORT:=51820}"       # UDP port the exit container listens on / publishes
+: "${EXIT_PUBLIC_ENDPOINT_PORT:=$EXIT_PUBLIC_PORT}"   # port the AP host dials (router's forwarded port)
+: "${EXIT_PUBLIC_WG_IF:=dm-exit-pub}"
+: "${EXIT_PUBLIC_SUBNET:=10.66.1.0/24}"
+: "${EXIT_PUBLIC_EXIT_ID:=1}"
+: "${EXIT_PUBLIC_AP_ID:=2}"
+
+# ap-public mode: the AP host has a public IPv4 where it is; the exit node dials it
+: "${AP_PUBLIC_ENDPOINT:=}"          # required when enabled: AP host's public IP or hostname (e.g. DDNS)
+: "${AP_PUBLIC_PORT:=51820}"         # UDP port the AP container listens on / publishes
+: "${AP_PUBLIC_ENDPOINT_PORT:=$AP_PUBLIC_PORT}"       # port the exit dials (if forwarded differently)
+: "${AP_PUBLIC_WG_IF:=dm-ap-pub}"
+: "${AP_PUBLIC_SUBNET:=10.66.3.0/24}"
+: "${AP_PUBLIC_AP_ID:=1}"
+: "${AP_PUBLIC_EXIT_ID:=2}"
 
 # --- exit -----------------------------------------------------------------
 : "${EXIT_BLOCK_LAN:=true}"          # tunnel clients cannot reach the exit node's private networks
