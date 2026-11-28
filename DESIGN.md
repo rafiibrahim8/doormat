@@ -92,9 +92,13 @@ runtime. Cards tested:
 - `network_mode: host` (to see the card), `pid: "service:doormat"` (PID 1 = doormat's init),
   cap `NET_ADMIN`. No Docker socket, no `pid: host`, not privileged.
 - Finds the card matching `AP_MATCH` on the host, resets it to `managed` if it was left in AP
-  mode, moves it into doormat's namespace **once**, then idles. It never sweeps again: a later
-  card that also matches (a second identical dongle, a re-plugged uplink that got the same
-  name) stays on the host.
+  mode, moves it into doormat's namespace **once**. It never sweeps again, and if doormat's
+  namespace already holds a wireless interface (read via `/proc/1/net/dev`, PID 1 being doormat)
+  it moves nothing — so restarting only the helper can't grab a second matching card (identical
+  dongle, re-plugged uplink with the same name).
+- Then it **drops privileges**: `su-exec nobody` with an empty capability set for the rest of its
+  life, so no root process holding `NET_ADMIN` in the host network namespace idles inside the
+  PID namespace that hostapd/dnsmasq (which parse client input) share.
 - When doormat restarts, the helper dies with the shared PID namespace and Docker restarts it,
   so the card is moved into the new instance.
 - One-shot service `doormat-reset` (compose profile `tools`): resets a card left on the host
@@ -130,8 +134,10 @@ runtime. Cards tested:
     established/related flows. Everything else — tunnel → uplink (a tunnel peer pivoting to the
     AP host/LAN), uplink → tunnel, extra interfaces — is dropped. This is the kill switch.
   - **output:** the only thing the container may send out of the uplink is UDP from its own
-    address (WireGuard). Echo replies, ICMP errors generated while forwarding, TCP resets, etc.
-    never leave via the uplink.
+    address (WireGuard, plus Docker's embedded-DNS forwarding for the endpoint name). DHCP ports
+    67/68 are dropped explicitly. Echo replies, ICMP errors generated while forwarding, TCP
+    resets, etc. never leave via the uplink.
+  - conntrack-`invalid` packets are dropped first in forward (they can't be NAT'd).
   - **input:** from the hotspot only DHCP, echo-request and established/related; from the
     tunnel only established/related.
   - IPv6 from the hotspot dropped (IPv6 also disabled in the netns)
@@ -141,7 +147,9 @@ runtime. Cards tested:
     `true`/`false`; inside the containers anything other than an explicit `false`/`no`/`0` keeps
     them on. IPv6 is always blocked (not configurable — it is never tunneled).
 - **Sysctls** via compose (namespaced): `ip_forward=1`, `rp_filter=2`, `disable_ipv6=1`.
-- **Watchdog** (every `WATCHDOG_INTERVAL`): recreate a missing tunnel, re-resolve the endpoint
+- **Watchdog** (every `WATCHDOG_INTERVAL`): if the effective mode (`state/mode`, else `MODE`) or
+  the container's uplink address differs from what the firewall/routing were built for, rebuild
+  them with a full switch; recreate a missing or half-configured tunnel, re-resolve the endpoint
   when the handshake is stale, restore the route, restart hostapd/dnsmasq. If the hotspot card
   vanishes (USB reset, re-plug) doormat exits non-zero so Docker restarts both containers from
   a clean state.
@@ -201,6 +209,14 @@ One container, Docker bridge network, cap `NET_ADMIN`, sysctl `ip_forward=1`.
   and your traffic leaves under its IP. **In vps mode the VPS sees the same**: it decrypts the
   AP host's packets and re-encrypts them to the exit (DNS queries to `CLIENT_DNS`, TLS SNI, IPs).
   Use a VPS you trust, or `exit-public` / `ap-public`.
+- Keys: one WireGuard key per role (`ap`, `exit`, `vps`), shared by all modes, no preshared key.
+  Whoever holds a key *is* that role: a leaked `exit` key allows full man-in-the-middle of the
+  hotspot traffic (dial the hub, or the AP's `ap-public` port — the kill switch doesn't help, it
+  only guarantees the tunnel); a leaked `ap` key allows egress through your exit. Two machines
+  running the same key just flap. If a key may have leaked, delete it from `keys/`, re-run
+  `gen.sh` and redeploy the bundles that changed.
+- Exit firewall: `ct state invalid` dropped; tunnel peers can't open connections to the exit
+  container (input: established/related only).
 
 ## Addressing (all configurable)
 
@@ -237,15 +253,19 @@ hardware), `AP_PASSPHRASE`, plus `VPS_ENDPOINT` (vps), `EXIT_PUBLIC_ENDPOINT` (e
 
 ## Tooling and packaging
 
-- **One image**, Alpine 3.20, role chosen by `ROLE=ap|phy|reset|vps|exit`. Packages: hostapd,
-  dnsmasq, wireguard-tools (wg), iproute2, nftables, iw, bash, curl. Build target `base`;
-  `userspace` adds wireguard-go compiled from source (Alpine no longer packages it).
+- **One image**, Alpine 3.24 (hostapd 2.11, dnsmasq 2.92, nftables 1.1.6), role chosen by
+  `ROLE=ap|phy|reset|vps|exit`. Packages: hostapd, dnsmasq, wireguard-tools (wg), iproute2,
+  nftables, iw, su-exec, bash, curl. Build target `base`; `userspace` adds wireguard-go
+  0.0.20250522 built from the official repo with Go 1.26, pinned to the tag's commit hash (the
+  build fails if the tag is moved).
 - **Published images** (`.github/workflows/docker-publish.yml`): pushing a tag that matches
   `VERSION` builds amd64 + arm64 natively and publishes `ghcr.io/<owner>/doormat:<version>` /
   `:latest` (base) and `:<version>-userspace` / `:userspace`.
 - **Which image a bundle uses:** `IMAGE_REPO` (default `ghcr.io/rafiibrahim8/doormat`) +
-  `IMAGE_VERSION` (default: the repo's `VERSION`, so bundles and image scripts always match);
-  the variant follows `WG_IMPL`. `IMAGE_REPO=""` builds locally from `image/` instead (the
+  `IMAGE_VERSION` (default: the repo's `VERSION`); the variant follows `WG_IMPL`. The pin is a
+  version string, so it only matches these scripts if `image/` is unchanged since tag
+  `v$VERSION`: `gen.sh` warns when that tag doesn't exist or `image/` differs from it (bump
+  `VERSION` and release, or build locally). `IMAGE_REPO=""` builds locally from `image/` instead (the
   bundle then includes `image/`).
 - **`gen.sh [-c CONFIG] [DIR]`** (default `DIR` = current directory): validates, creates
   WireGuard keys once in `DIR/keys/` (never rotated on re-run) and writes `DIR/{ap,vps,exit}/`,

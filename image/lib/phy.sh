@@ -32,26 +32,47 @@ reset_card() {
   fi
 }
 
+# Does doormat's network namespace already hold a wireless card? /proc/1/net is the namespace of
+# PID 1 in our shared PID namespace, i.e. doormat's. Anything there besides loopback, Docker's
+# eth*, and the tunnel interfaces is the hotspot card.
+doormat_holds_card() {
+  local n
+  for n in $(awk -F: 'NR>2{gsub(/[[:space:]]/,"",$1); print $1}' /proc/1/net/dev 2>/dev/null); do
+    case " lo $VPS_WG_IF $EXIT_PUBLIC_WG_IF $AP_PUBLIC_WG_IF " in *" $n "*) continue ;; esac
+    [[ $n == eth* ]] && continue
+    return 0
+  done
+  return 1
+}
+
 phy_main() {
   local ifc phy
   trap 'exit 0' TERM INT
-  log "waiting for hotspot card ($AP_MATCH) on the host"
-  # Move exactly one card, once. If doormat restarts, this helper dies with its PID
-  # namespace and Docker restarts it, so the card is moved again then. Never keep
-  # sweeping: a later card that also matches (second dongle, re-plugged uplink that
-  # got the same name) must stay on the host.
-  while :; do
-    if read -r ifc phy < <(host_find_card); then
-      reset_card "$ifc"
-      if iw phy "$phy" set netns 1; then
-        log "moved $phy ($ifc) into doormat's network namespace"
-        break
+  # Move exactly one card. If doormat already holds one (e.g. only this helper was restarted),
+  # move nothing: a second matching card (identical dongle, re-plugged uplink with the same name)
+  # must stay on the host. When doormat restarts, this helper dies with its PID namespace and is
+  # restarted by Docker, so the card is moved into the new instance.
+  if doormat_holds_card; then
+    log "doormat already holds a wireless card; not moving another"
+  else
+    log "waiting for hotspot card ($AP_MATCH) on the host"
+    while :; do
+      doormat_holds_card && break
+      if read -r ifc phy < <(host_find_card); then
+        reset_card "$ifc"
+        if iw phy "$phy" set netns 1; then
+          log "moved $phy ($ifc) into doormat's network namespace"
+          break
+        fi
+        log "failed to move $phy ($ifc); retrying"
       fi
-      log "failed to move $phy ($ifc); retrying"
-    fi
-    nap 2
-  done
-  while :; do nap 3600; done
+      nap 2
+    done
+  fi
+  # Nothing left to do with root or NET_ADMIN on the host network: idle as nobody with no
+  # capabilities, so a compromised process in doormat can't borrow them (ptrace etc.).
+  log "dropping privileges (nobody, no capabilities) until doormat restarts"
+  exec su-exec nobody:nobody sh -c 'trap "exit 0" TERM INT; while :; do sleep 3600 & wait $!; done'
 }
 
 reset_main() {

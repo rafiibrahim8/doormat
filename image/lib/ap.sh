@@ -70,7 +70,7 @@ uplink_dev() { ip -4 route show default | awk '{for(i=1;i<=NF;i++) if($i=="dev")
 apply_nft() {
   local ap=$1 tun=$2 up upaddr dns mss
   up=$(uplink_dev)
-  upaddr=$(ip -4 -o addr show dev "$up" 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}')
+  upaddr=$(uplink_addr)
   dns=${CLIENT_DNS%% *}
   mss=$(( WG_MTU - 40 ))
   {
@@ -94,6 +94,7 @@ apply_nft() {
     echo "  }"
     echo "  chain forward {"
     echo "    type filter hook forward priority filter; policy drop;"
+    echo "    ct state invalid counter drop comment \"not NAT-able\""
     echo "    oifname \"$tun\" tcp flags syn tcp option maxseg size > $mss tcp option maxseg size set $mss"
     echo "    iifname \"$tun\" tcp flags syn tcp option maxseg size > $mss tcp option maxseg size set $mss"
     echo "    iifname \"$ap\" oifname \"$tun\" accept"
@@ -110,6 +111,7 @@ apply_nft() {
     # bypass the tunnel, so it is dropped.
     echo "  chain output {"
     echo "    type filter hook output priority filter; policy accept;"
+    echo "    oifname \"$up\" udp sport { 67, 68 } counter drop comment \"DHCP never leaves via the uplink\""
     if [[ -n $upaddr ]]; then
       echo "    oifname \"$up\" meta l4proto udp ip saddr $upaddr accept comment \"WireGuard\""
     else
@@ -192,7 +194,10 @@ switch_tunnel() {
   apply_rules "$ap" "$tun"
   tun_up "$mode" || log "tunnel $tun not up yet (watchdog retries)"
   ensure_tun_route "$tun"
+  echo "$mode $(uplink_addr)" >"$RUN_DIR/applied"     # what nft/routing are built for
 }
+
+uplink_addr() { ip -4 -o addr show dev "$(uplink_dev)" 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}'; }
 
 # ---------------------------------------------------------------- hotspot daemons
 write_hostapd_conf() {
@@ -353,14 +358,22 @@ ap_use() {
   [[ -r $(wg_conf "$(tun_for "$mode")") ]] || die "no WireGuard config for $mode"
   ap=$(find_ap_if) || die "hotspot card not in container yet"
   switch_tunnel "$mode" "$ap" || die "switch to $mode failed; saved mode unchanged (the watchdog brings the previous tunnel back)"
-  echo "$mode" >"$MODE_FILE"      # persist only after the switch succeeded
+  # persist only after the switch succeeded; if it can't be saved the watchdog would revert
+  echo "$mode" >"$MODE_FILE" || die "switched to $mode but could not save $MODE_FILE (read-only/full?); the watchdog will revert to the saved mode"
   log "switched to $mode"
 }
 
 # ---------------------------------------------------------------- main
 ap_cycle() {
-  local ap=$1 mode tun
+  local ap=$1 mode tun applied
   mode=$(current_mode); tun=$(tun_for "$mode")
+  # Reconcile: if the effective mode (state/mode or MODE) or the uplink address differs from what
+  # the firewall/routing were built for, rebuild them properly instead of only re-adding a route.
+  applied=$(cat "$RUN_DIR/applied" 2>/dev/null || true)
+  if [[ $applied != "$mode $(uplink_addr)" ]]; then
+    log "reconciling: firewall/routing built for '${applied:-nothing}', want '$mode $(uplink_addr)'"
+    switch_tunnel "$mode" "$ap" || log "reconcile failed; retrying next cycle"
+  fi
   if ! ip link show dev "$tun" >/dev/null 2>&1; then
     tun_up "$mode" || true
   fi

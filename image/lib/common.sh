@@ -113,7 +113,11 @@ wg_up() {
   local ifc=$1 addr=$2 conf tmp
   conf=$(wg_conf "$ifc")
   [[ -r $conf ]] || { log "missing WireGuard config $conf"; return 1; }
-  if ip link show dev "$ifc" >/dev/null 2>&1; then return 0; fi
+  if ip link show dev "$ifc" >/dev/null 2>&1; then
+    if [[ $(wg show "$ifc" private-key 2>/dev/null) =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then return 0; fi
+    log "$ifc exists but is not configured; recreating"
+    ip link del "$ifc" 2>/dev/null || true
+  fi
   wg_create_link "$ifc" || { log "could not create $ifc"; return 1; }
   tmp=$RUN_DIR/$ifc.setconf
   grep -viE '^[[:space:]]*Endpoint[[:space:]]*=' "$conf" >"$tmp"

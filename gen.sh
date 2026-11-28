@@ -57,7 +57,14 @@ warn() { WARNINGS+=("$*"); }
 is_int() { [[ $1 =~ ^(0|[1-9][0-9]*)$ ]]; }   # no leading zeros (bash would read them as octal)
 check_bool() { local v; for v in "$@"; do [[ ${!v} == true || ${!v} == false ]] || err "$v must be true or false (got '${!v}')"; done; }
 check_int() { local v=$1 lo=$2 hi=$3; is_int "${!v}" && (( ${!v} >= lo && ${!v} <= hi )) || err "$v must be an integer $lo..$hi (got '${!v}')"; }
-check_cidr() { local v; for v in "$@"; do valid_cidr "${!v}" || err "$v is not a valid IPv4 CIDR (got '${!v}')"; done; }
+check_cidr() {   # valid and network-aligned (no host bits), e.g. 10.77.0.0/24 not 10.77.0.1/24
+  local v
+  for v in "$@"; do
+    if ! valid_cidr "${!v}"; then err "$v is not a valid IPv4 CIDR (got '${!v}')"
+    elif (( $(ip2int "${!v%/*}") != $(cidr_network_int "${!v}") )); then
+      err "$v has host bits set ('${!v}'); use the network address $(int2ip "$(cidr_network_int "${!v}")")/$(cidr_prefix "${!v}")"
+    fi
+  done; }
 check_ifname() {
   local v=$1
   [[ ${!v} =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || err "$v must be 1-15 chars of [A-Za-z0-9_.-] (got '${!v}')"
@@ -73,6 +80,12 @@ check_endpoint() {   # IPv4 address or hostname, without a port (tunnels are IPv
   if [[ $e == *:*:* ]]; then err "$v: IPv6 endpoints are not supported (the containers are IPv4-only); use an IPv4 address or a hostname with an A record"; return 0; fi
   [[ $e == *:* ]] && err "$v must not include a port ('$e'); set the *_PORT / *_ENDPOINT_PORT keys instead"
   [[ $e =~ ^[A-Za-z0-9.-]+$ ]] || err "$v '$e' is not a valid IP address or hostname"
+  if valid_ip "$e"; then
+    local doc
+    for doc in 192.0.2.0/24 198.51.100.0/24 203.0.113.0/24; do
+      ip_in_cidr "$e" "$doc" && err "$v $e is a documentation/example address ($doc); set your real endpoint"
+    done
+  fi
   return 0
 }
 subnet_size() { echo $(( 1 << (32 - $(cidr_prefix "$1")) )); }
@@ -91,10 +104,10 @@ for m in $MODES_ENABLED; do
 done
 for v in $(compgen -v DIRECT_); do err "$v is no longer used: DIRECT_* keys were renamed to EXIT_PUBLIC_* (mode 'direct' -> 'exit-public')"; done
 [[ -n ${MODES_ENABLED// /} ]] || err "MODES_ENABLED is empty"
-mode_enabled "$MODE" || err "MODE '$MODE' is not in MODES_ENABLED ('$MODES_ENABLED')"
+[[ $MODE =~ ^(vps|exit-public|ap-public)$ ]] && mode_enabled "$MODE" || err "MODE must be one mode that is in MODES_ENABLED ('$MODES_ENABLED'); got '$MODE'"
 
 (( ${#AP_PASSPHRASE} >= 8 && ${#AP_PASSPHRASE} <= 63 )) || err "AP_PASSPHRASE must be 8-63 characters"
-(LC_ALL=C; [[ $AP_PASSPHRASE =~ ^[[:print:]]+$ ]]) || err "AP_PASSPHRASE must be printable ASCII (WPA2 requirement)"
+[[ -z $AP_PASSPHRASE ]] || (LC_ALL=C; [[ $AP_PASSPHRASE =~ ^[[:print:]]+$ ]]) || err "AP_PASSPHRASE must be printable ASCII (WPA2 requirement)"
 ssid_bytes=$(LC_ALL=C; echo "${#AP_SSID}")
 (( ssid_bytes >= 1 && ssid_bytes <= 32 )) || err "AP_SSID must be 1-32 bytes (got $ssid_bytes)"
 [[ $AP_SSID == *[[:cntrl:]]* ]] && err "AP_SSID must not contain control characters / newlines"
@@ -140,6 +153,16 @@ if [[ -n $IMAGE_REPO ]]; then
     IMAGE_TAG=$IMAGE_VERSION
   fi
   IMAGE=$IMAGE_REPO:$IMAGE_TAG; BUILD_LOCAL=false
+  # The pin is a version string: the published image only matches these scripts if image/ is
+  # unchanged since the v$VERSION tag. Warn when that can't be true.
+  repo_version=$(tr -d '[:space:]' < "$SRC/VERSION")
+  if [[ $IMAGE_VERSION == "$repo_version" ]] && git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1; then
+    if ! git -C "$SRC" rev-parse -q --verify "refs/tags/v$repo_version" >/dev/null; then
+      warn "tag v$repo_version doesn't exist here: $IMAGE is probably not published yet (release it, or use IMAGE_REPO=\"\" to build locally)"
+    elif ! git -C "$SRC" diff --quiet "v$repo_version" -- image/; then
+      warn "image/ differs from tag v$repo_version: $IMAGE does not contain these scripts (bump VERSION and release, or use IMAGE_REPO=\"\")"
+    fi
+  fi
 else
   # Tag = hash of the image source + variant: any script change or WG_IMPL switch is a new
   # tag, so `docker compose up -d` rebuilds instead of reusing a stale local image.
@@ -150,6 +173,10 @@ check_int WG_MTU 1280 1500
 check_int WG_KEEPALIVE 1 3600
 check_int WATCHDOG_INTERVAL 5 3600
 check_int HANDSHAKE_STALE 150 86400   # WireGuard re-handshakes every ~2 min while traffic flows
+# With keepalives every WG_KEEPALIVE s, a healthy tunnel re-handshakes within ~120 s + keepalive.
+if is_int "$HANDSHAKE_STALE" && is_int "$WG_KEEPALIVE" && (( HANDSHAKE_STALE < WG_KEEPALIVE + 135 )); then
+  err "HANDSHAKE_STALE ($HANDSHAKE_STALE) must be at least WG_KEEPALIVE + 135 (= $((WG_KEEPALIVE + 135))), or healthy tunnels look stale"
+fi
 [[ $DHCP_LEASE =~ ^([1-9][0-9]*[smhdw]?|infinite)$ ]] || err "DHCP_LEASE must look like 12h, 30m, 3600 or infinite (got '$DHCP_LEASE')"
 check_int RT_TABLE 1 252
 check_int VPS_RT_TABLE 1 252

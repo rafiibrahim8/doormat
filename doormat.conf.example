@@ -4,8 +4,8 @@
 # =============================================================== required
 AP_MATCH=""                             # hotspot Wi-Fi card: driver=… | mac=… | name=…
                                         # find it on the AP host - see README, step 2
-AP_PASSPHRASE="change-me-please"        # hotspot WPA2 passphrase, 8-63 chars
-VPS_ENDPOINT="203.0.113.10"             # VPS public IP or hostname (vps mode)
+AP_PASSPHRASE=""                        # hotspot WPA2 passphrase, 8-63 chars
+VPS_ENDPOINT=""                         # VPS public IP or hostname (vps mode)
 #VPS_PORT=51820                         # UDP port on the VPS (listen + published + dialled)
 #VPS_ENDPOINT_PORT=51820                # only if the provider maps a different outside port
 
